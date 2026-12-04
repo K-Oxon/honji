@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 
 use honji_core::{
     BuiltinBundle, ByteSpan, CheckOptions, CompiledEngine, Config, DictionaryFile, DictionaryMeta,
-    FixMode, FixSafety, GlyphFallbackFile, HonjiError, MarkdownFlavor, NoteStatus, Origin, PosTag,
-    ProtectedFile, QuotePolicy, ResourceLimits, Rule, RuleTests, Suggestion, TextEdit, Tier,
+    FixMode, FixSafety, FormatMode, GlyphFallbackFile, HonjiError, MarkdownFlavor, NoteStatus,
+    Origin, PosTag, ProtectedFile, QuotePolicy, ResourceLimits, Rule, RuleTests, Suggestion,
+    TextEdit, Tier,
 };
 
 fn make_rule(id: &str, pattern: &str, replacement: &str, fix: FixSafety) -> Rule {
@@ -199,15 +200,86 @@ fn exclude_ranges_and_fixer_idempotency_and_errors() {
     let err = engine.fix("甲丙", &opts, FixMode::SafeOnly).unwrap_err();
     assert!(matches!(err, HonjiError::NonIdempotentFix { .. }));
 
-    // Exclude ranges protects span
-    let input = "甲と甲";
-    let first_len = "甲".len();
+    // Exclude ranges protects span even with length-changing edits before it,
+    // and re-invoking fix with FixResult.exclude_ranges is idempotent.
+    let bundle_len_change = synthetic_bundle(vec![make_rule("kaizan", "改ざん", "改竄", FixSafety::Safe)]);
+    let engine_len_change = CompiledEngine::from_bundle(
+        bundle_len_change,
+        Config::default(),
+        &[],
+        ResourceLimits::default(),
+    )
+    .unwrap();
+    let input = "改ざん改ざん改ざん改ざんXYZ";
+    // Protect only the 4th occurrence [27, 36).
     let excl_opts = CheckOptions {
-        exclude_ranges: vec![ByteSpan::new(0, first_len)],
+        exclude_ranges: vec![ByteSpan::new(27, 36)],
         ..CheckOptions::default()
     };
-    let fixed = engine.fix(input, &excl_opts, FixMode::SafeOnly).unwrap();
-    assert_eq!(fixed.text, "甲と乙");
+    let fixed = engine_len_change
+        .fix(input, &excl_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(fixed.text, "改竄改竄改竄改ざんXYZ");
+    assert_eq!(fixed.edits_applied, 3);
+    assert_eq!(fixed.exclude_ranges, vec![ByteSpan::new(18, 27)]);
+
+    let recheck_opts = CheckOptions {
+        exclude_ranges: fixed.exclude_ranges.clone(),
+        ..CheckOptions::default()
+    };
+    let second = engine_len_change
+        .fix(&fixed.text, &recheck_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(second.edits_applied, 0);
+    assert_eq!(second.text, fixed.text);
+
+    // Unbounded end `[9, usize::MAX)` clamps cleanly without isize wrap-around.
+    let eof_excl_opts = CheckOptions {
+        exclude_ranges: vec![ByteSpan::new(9, usize::MAX)],
+        ..CheckOptions::default()
+    };
+    let eof_fixed = engine_len_change
+        .fix("改ざん改ざん", &eof_excl_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(eof_fixed.text, "改竄改ざん");
+    assert_eq!(eof_fixed.exclude_ranges, vec![ByteSpan::new(6, 15)]);
+    let eof_second = engine_len_change
+        .fix(
+            &eof_fixed.text,
+            &CheckOptions {
+                exclude_ranges: eof_fixed.exclude_ranges.clone(),
+                ..CheckOptions::default()
+            },
+            FixMode::SafeOnly,
+        )
+        .unwrap();
+    assert_eq!(eof_second.edits_applied, 0);
+
+    // verified_edits rejects non-idempotent chains and succeeds on idempotent inputs.
+    assert!(matches!(
+        engine.verified_edits("甲丙", &opts, FixMode::SafeOnly),
+        Err(HonjiError::NonIdempotentFix { .. })
+    ));
+    let verified = engine_len_change
+        .verified_edits(input, &excl_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(verified.len(), 3);
+
+    // compute_edits rejects stale diagnostics against modified text while accepting NFD matches.
+    let stale_diags = engine_len_change.check("改ざん", &opts).unwrap();
+    assert!(
+        engine_len_change
+            .compute_edits("東京都", &stale_diags, FixMode::SafeOnly)
+            .is_empty()
+    );
+    let nfd_input = "改さ\u{3099}ん";
+    let nfd_diags = engine_len_change.check(nfd_input, &opts).unwrap();
+    let nfd_edits = engine_len_change.compute_edits(nfd_input, &nfd_diags, FixMode::SafeOnly);
+    assert_eq!(nfd_edits.len(), 1);
+    assert_eq!(
+        CompiledEngine::apply_edits(nfd_input, &nfd_edits).unwrap(),
+        "改竄"
+    );
 
     // apply_edits validation
     let bad_edit = TextEdit {
@@ -236,4 +308,80 @@ fn exclude_ranges_and_fixer_idempotency_and_errors() {
         CompiledEngine::apply_edits("abc", &overlapping),
         Err(HonjiError::InvalidEditRange { .. })
     ));
+}
+
+#[test]
+fn gfm_split_bare_urls_plain_directives_protected_escapes_and_ruby_omitted_rt() {
+    let bundle = synthetic_bundle(vec![make_rule("kaizan", "改ざん", "改竄", FixSafety::Safe)]);
+    let engine =
+        CompiledEngine::from_bundle(bundle, Config::default(), &[], ResourceLimits::default())
+            .unwrap();
+    let gfm_opts = CheckOptions {
+        format: FormatMode::Markdown,
+        flavor: MarkdownFlavor::Gfm,
+        ..CheckOptions::default()
+    };
+
+    // 1. Bare URLs split by parser events (parens, HTML entities) must remain untouched.
+    for url in [
+        "https://example.com/foo_(改ざん)",
+        "https://example.com/q?a=1&amp;b=改ざん",
+    ] {
+        let res = engine.fix(url, &gfm_opts, FixMode::SafeOnly).unwrap();
+        assert_eq!(res.edits_applied, 0, "url modified: {url}");
+        assert_eq!(res.text, url);
+    }
+
+    // 2. Plain text mode honors inline HTML control comments.
+    let plain_opts = CheckOptions {
+        format: FormatMode::Plain,
+        ..CheckOptions::default()
+    };
+    let plain_doc = concat!(
+        "<!-- honji-disable-next-line kaizan -->\n",
+        "改ざん\n",
+        "<!-- honji-disable -->\n",
+        "改ざん\n",
+        "<!-- honji-enable -->\n",
+        "改ざん\n",
+    );
+    let plain_fixed = engine
+        .fix(plain_doc, &plain_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(plain_fixed.edits_applied, 1);
+    assert!(plain_fixed.text.ends_with("<!-- honji-enable -->\n改竄\n"));
+
+    // 3. Protected regions cannot re-enable rules disabled in prose.
+    let script_doc = "<!-- honji-disable -->\ntext <script>\"<!-- honji-enable -->\"</script>\n改ざん";
+    let script_fixed = engine
+        .fix(script_doc, &gfm_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(script_fixed.edits_applied, 0);
+    assert_eq!(script_fixed.text, script_doc);
+
+    let obs_opts = CheckOptions {
+        format: FormatMode::Markdown,
+        flavor: MarkdownFlavor::Obsidian,
+        ..CheckOptions::default()
+    };
+    let concealed_html =
+        "<!-- honji-disable -->\n%% concealed <!-- honji-enable --> %%\n改ざん";
+    let concealed_fixed = engine
+        .fix(concealed_html, &obs_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(concealed_fixed.edits_applied, 0);
+    assert_eq!(concealed_fixed.text, concealed_html);
+
+    let ref_def = "<!-- honji-disable -->\n\n[ref]: /x \"%% honji-enable %%\"\n\n改ざん";
+    let ref_fixed = engine.fix(ref_def, &obs_opts, FixMode::SafeOnly).unwrap();
+    assert_eq!(ref_fixed.edits_applied, 0);
+    assert_eq!(ref_fixed.text, ref_def);
+
+    // 4. Valid HTML omitting `</rt>` before `</ruby>` restores editing after `</ruby>`.
+    let ruby_doc = "文 <ruby>漢<rt>かん</ruby>改ざん";
+    let ruby_fixed = engine
+        .fix(ruby_doc, &gfm_opts, FixMode::SafeOnly)
+        .unwrap();
+    assert_eq!(ruby_fixed.edits_applied, 1);
+    assert_eq!(ruby_fixed.text, "文 <ruby>漢<rt>かん</ruby>改竄");
 }

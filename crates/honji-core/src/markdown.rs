@@ -1,8 +1,9 @@
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::control::{
-    ControlDirective, ControlTimeline, RuleDisableState, extract_html_block_directives,
-    parse_html_comment_directive, parse_obsidian_comment_directive,
+    ControlDirective, ControlTimeline, HtmlSkipTag, RuleDisableState,
+    extract_html_block_directives, parse_html_comment_directive, parse_obsidian_comment_directive,
+    update_html_skip_stack,
 };
 use crate::model::{ByteSpan, CheckOptions, Config, FormatMode, MarkdownFlavor, QuotePolicy};
 use crate::span::LineIndex;
@@ -41,6 +42,25 @@ pub fn extract_editable_spans(
     options: &CheckOptions,
     line_index: &LineIndex,
 ) -> Vec<EditableSpan> {
+    extract_editable_spans_inner(text, config, options, Some(line_index))
+}
+
+/// Internal variant that builds `LineIndex` lazily only when inline directives are present.
+#[must_use]
+pub(crate) fn extract_editable_spans_lazy(
+    text: &str,
+    config: &Config,
+    options: &CheckOptions,
+) -> Vec<EditableSpan> {
+    extract_editable_spans_inner(text, config, options, None)
+}
+
+fn extract_editable_spans_inner(
+    text: &str,
+    config: &Config,
+    options: &CheckOptions,
+    line_index: Option<&LineIndex>,
+) -> Vec<EditableSpan> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -56,15 +76,15 @@ pub fn extract_editable_spans(
         }];
         let mut excludes = normalize_exclude_ranges(text, &options.exclude_ranges);
         sort_and_merge_spans(&mut excludes);
+        let mut directives = Vec::new();
+        let mut directive_excludes = Vec::new();
+        scan_plain_directives(text, start, &excludes, &mut directives, &mut directive_excludes);
+        if !directive_excludes.is_empty() {
+            excludes.extend(directive_excludes);
+            sort_and_merge_spans(&mut excludes);
+        }
         let subtracted = subtract_exclusions(&raw, &excludes);
-        return subtracted
-            .into_iter()
-            .map(|r| EditableSpan {
-                span: r.span,
-                allow_autofix: r.allow_autofix,
-                disabled: RuleDisableState::None,
-            })
-            .collect();
+        return finish_with_directives(text, subtracted, directives, line_index);
     }
 
     extract_markdown_spans(text, config, options, line_index)
@@ -74,7 +94,7 @@ fn extract_markdown_spans(
     text: &str,
     config: &Config,
     options: &CheckOptions,
-    line_index: &LineIndex,
+    line_index: Option<&LineIndex>,
 ) -> Vec<EditableSpan> {
     let bom_offset = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
     if bom_offset >= text.len() {
@@ -110,10 +130,11 @@ fn extract_markdown_spans(
 
     let mut stack: Vec<FrameKind> = Vec::new();
     let mut raw_spans: Vec<RawSpan> = Vec::new();
-    let mut directives: Vec<ControlDirective> = Vec::new();
-    let mut excludes: Vec<ByteSpan> = normalize_exclude_ranges(text, &options.exclude_ranges);
-    let mut obsidian_protected: Vec<ByteSpan> = Vec::new();
-    let mut inline_html_skip_depth = 0usize;
+    let mut html_directives: Vec<ControlDirective> = Vec::new();
+    let mut user_excludes: Vec<ByteSpan> = normalize_exclude_ranges(text, &options.exclude_ranges);
+    sort_and_merge_spans(&mut user_excludes);
+    let mut excludes: Vec<ByteSpan> = user_excludes.clone();
+    let mut inline_html_skip_stack: Vec<HtmlSkipTag> = Vec::new();
 
     for (event, range) in Parser::new_ext(body, md_opts).into_offset_iter() {
         let abs_start = body_start + range.start;
@@ -123,34 +144,17 @@ fn extract_markdown_spans(
         match event {
             Event::Start(tag) => {
                 let frame = match tag {
-                    Tag::CodeBlock(_) => {
-                        obsidian_protected.push(abs_span);
-                        FrameKind::CodeBlock
-                    }
-                    Tag::HtmlBlock => {
-                        obsidian_protected.push(abs_span);
-                        FrameKind::HtmlBlock { start: abs_start }
-                    }
-                    Tag::MetadataBlock(_) => {
-                        obsidian_protected.push(abs_span);
-                        FrameKind::MetadataBlock
-                    }
+                    Tag::CodeBlock(_) => FrameKind::CodeBlock,
+                    Tag::HtmlBlock => FrameKind::HtmlBlock { start: abs_start },
+                    Tag::MetadataBlock(_) => FrameKind::MetadataBlock,
                     Tag::Heading { .. } => FrameKind::Heading,
                     Tag::BlockQuote(_) => FrameKind::BlockQuote { just_started: true },
-                    Tag::Link { link_type, .. } => {
-                        let allowed = is_link_label_allowed(link_type, false);
-                        if !allowed {
-                            obsidian_protected.push(abs_span);
-                        }
-                        FrameKind::Link { allowed }
-                    }
-                    Tag::Image { link_type, .. } => {
-                        let allowed = is_link_label_allowed(link_type, true);
-                        if !allowed {
-                            obsidian_protected.push(abs_span);
-                        }
-                        FrameKind::Link { allowed }
-                    }
+                    Tag::Link { link_type, .. } => FrameKind::Link {
+                        allowed: is_link_label_allowed(link_type, false),
+                    },
+                    Tag::Image { link_type, .. } => FrameKind::Link {
+                        allowed: is_link_label_allowed(link_type, true),
+                    },
                     _ => FrameKind::Other,
                 };
                 stack.push(frame);
@@ -161,32 +165,30 @@ fn extract_markdown_spans(
                     && abs_end > start
                     && text.is_char_boundary(start)
                     && text.is_char_boundary(abs_end)
+                    && !is_directive_stack_excluded(&stack, config.quote_policy)
                 {
-                    extract_html_block_directives(&text[start..abs_end], start, &mut directives);
+                    extract_html_block_directives(&text[start..abs_end], start, &mut html_directives);
                 }
                 if is_block_end(tag_end) {
-                    inline_html_skip_depth = 0;
+                    inline_html_skip_stack.clear();
                 }
             }
-            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
-                obsidian_protected.push(abs_span);
-            }
-            Event::Html(_) => {
-                // Processed as a full HtmlBlock slice on Event::End(TagEnd::HtmlBlock).
-            }
+            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) | Event::Html(_) => {}
             Event::InlineHtml(html) => {
-                obsidian_protected.push(abs_span);
                 let trimmed = html.trim_start();
                 if trimmed.starts_with("<!--") {
-                    if let Some(dir) = parse_html_comment_directive(html.as_ref(), abs_span) {
-                        directives.push(dir);
+                    if inline_html_skip_stack.is_empty()
+                        && !is_directive_stack_excluded(&stack, config.quote_policy)
+                        && let Some(dir) = parse_html_comment_directive(html.as_ref(), abs_span)
+                    {
+                        html_directives.push(dir);
                     }
                 } else {
-                    update_inline_html_skip_depth(html.as_ref(), &mut inline_html_skip_depth);
+                    update_html_skip_stack(html.as_ref(), &mut inline_html_skip_stack);
                 }
             }
             Event::Text(cow) => {
-                let mut excluded_by_stack = inline_html_skip_depth > 0;
+                let mut excluded_by_stack = !inline_html_skip_stack.is_empty();
                 let mut allow_autofix = true;
                 let mut callout_prefix_end: Option<usize> = None;
 
@@ -249,18 +251,8 @@ fn extract_markdown_spans(
                     allow_autofix = false;
                 }
 
-                let span = ByteSpan::new(effective_start, abs_end);
-                if matches!(
-                    options.flavor,
-                    MarkdownFlavor::Gfm | MarkdownFlavor::Obsidian
-                ) {
-                    scan_bare_urls(&text[span.start..span.end], span.start, &mut excludes);
-                }
-                if options.flavor == MarkdownFlavor::Obsidian {
-                    scan_obsidian_inline(&text[span.start..span.end], span.start, &mut excludes);
-                }
                 raw_spans.push(RawSpan {
-                    span,
+                    span: ByteSpan::new(effective_start, abs_end),
                     allow_autofix,
                 });
             }
@@ -272,22 +264,137 @@ fn extract_markdown_spans(
         }
     }
 
-    if options.flavor == MarkdownFlavor::Obsidian {
-        sort_and_merge_spans(&mut obsidian_protected);
-        scan_obsidian_comments(
-            text,
-            body_start,
-            &obsidian_protected,
-            &mut directives,
-            &mut excludes,
-        );
+    raw_spans.sort_by_key(|r| (r.span.start, r.span.end));
+
+    // Coalesce contiguous text runs before scanning bare URLs and Obsidian inline syntax
+    // so parser splits (e.g., parentheses or entities inside URLs) do not break detection.
+    if matches!(
+        options.flavor,
+        MarkdownFlavor::Gfm | MarkdownFlavor::Obsidian
+    ) {
+        let mut idx = 0usize;
+        while idx < raw_spans.len() {
+            let group_start = raw_spans[idx].span.start;
+            let mut group_end = raw_spans[idx].span.end;
+            idx += 1;
+            while idx < raw_spans.len() && raw_spans[idx].span.start == group_end {
+                group_end = raw_spans[idx].span.end;
+                idx += 1;
+            }
+            let slice = &text[group_start..group_end];
+            scan_bare_urls(slice, group_start, &mut excludes);
+            if options.flavor == MarkdownFlavor::Obsidian {
+                scan_obsidian_inline(slice, group_start, &mut excludes);
+            }
+        }
     }
 
+    html_directives.retain(|d| !spans_overlap(&user_excludes, d.span.start, d.span.end));
     sort_and_merge_spans(&mut excludes);
-    raw_spans.sort_by_key(|r| (r.span.start, r.span.end));
+
+    let mut directives = html_directives;
+    if options.flavor == MarkdownFlavor::Obsidian {
+        let pre_obsidian = subtract_exclusions(&raw_spans, &excludes);
+        let mut contiguous_editable: Vec<ByteSpan> =
+            pre_obsidian.iter().map(|r| r.span).collect();
+        sort_and_merge_spans(&mut contiguous_editable);
+
+        let mut obsidian_directives = Vec::new();
+        let mut obsidian_comments = Vec::new();
+        scan_obsidian_comments(
+            text,
+            &contiguous_editable,
+            &mut obsidian_directives,
+            &mut obsidian_comments,
+        );
+
+        if !obsidian_comments.is_empty() {
+            sort_and_merge_spans(&mut obsidian_comments);
+            directives.retain(|d| !spans_overlap(&obsidian_comments, d.span.start, d.span.end));
+            excludes.extend(obsidian_comments);
+            sort_and_merge_spans(&mut excludes);
+        }
+        directives.extend(obsidian_directives);
+    }
+
     let filtered = subtract_exclusions(&raw_spans, &excludes);
-    let timeline = ControlTimeline::build(text.len(), directives, line_index);
-    apply_control_timeline(&filtered, &timeline)
+    finish_with_directives(text, filtered, directives, line_index)
+}
+
+fn finish_with_directives(
+    text: &str,
+    spans: Vec<RawSpan>,
+    directives: Vec<ControlDirective>,
+    line_index: Option<&LineIndex>,
+) -> Vec<EditableSpan> {
+    if directives.is_empty() {
+        return spans
+            .into_iter()
+            .map(|r| EditableSpan {
+                span: r.span,
+                allow_autofix: r.allow_autofix,
+                disabled: RuleDisableState::None,
+            })
+            .collect();
+    }
+    let owned_index;
+    let idx = match line_index {
+        Some(li) => li,
+        None => {
+            owned_index = LineIndex::new(text);
+            &owned_index
+        }
+    };
+    let timeline = ControlTimeline::build(text.len(), directives, idx);
+    apply_control_timeline(&spans, &timeline)
+}
+
+fn is_directive_stack_excluded(stack: &[FrameKind], quote_policy: QuotePolicy) -> bool {
+    stack.iter().any(|frame| match frame {
+        FrameKind::CodeBlock
+        | FrameKind::HtmlBlock { .. }
+        | FrameKind::MetadataBlock
+        | FrameKind::Link { .. } => true,
+        FrameKind::BlockQuote { .. } => quote_policy == QuotePolicy::Skip,
+        FrameKind::Heading | FrameKind::Other => false,
+    })
+}
+
+fn scan_plain_directives(
+    text: &str,
+    start: usize,
+    excludes: &[ByteSpan],
+    directives: &mut Vec<ControlDirective>,
+    directive_excludes: &mut Vec<ByteSpan>,
+) {
+    let mut i = start;
+    let mut ex_idx = 0usize;
+    while i < text.len() {
+        while ex_idx < excludes.len() && excludes[ex_idx].end <= i {
+            ex_idx += 1;
+        }
+        if ex_idx < excludes.len() && excludes[ex_idx].start <= i {
+            i = excludes[ex_idx].end;
+            continue;
+        }
+        if text[i..].starts_with("<!--") {
+            let Some(rel_end) = text[i + 4..].find("-->") else {
+                break;
+            };
+            let end = i + 4 + rel_end + 3;
+            let span = ByteSpan::new(i, end);
+            if !spans_overlap(excludes, i, end)
+                && let Some(dir) = parse_html_comment_directive(&text[i..end], span)
+            {
+                directives.push(dir);
+                directive_excludes.push(span);
+            }
+            i = end;
+        } else {
+            let ch = text[i..].chars().next().expect("valid UTF-8");
+            i += ch.len_utf8();
+        }
+    }
 }
 
 fn is_link_label_allowed(link_type: LinkType, is_image: bool) -> bool {
@@ -317,34 +424,6 @@ const fn is_block_end(tag_end: TagEnd) -> bool {
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition
     )
-}
-
-fn update_inline_html_skip_depth(html: &str, depth: &mut usize) {
-    let trimmed = html.trim();
-    if !trimmed.starts_with('<') || !trimmed.ends_with('>') {
-        return;
-    }
-    let inner = trimmed[1..trimmed.len() - 1].trim();
-    if inner.is_empty() || inner.ends_with('/') {
-        return;
-    }
-    let (is_close, rest) = if let Some(r) = inner.strip_prefix('/') {
-        (true, r.trim_start())
-    } else {
-        (false, inner)
-    };
-    let tag_name: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    if matches!(tag_name.as_str(), "rt" | "rp" | "script" | "style") {
-        if is_close {
-            *depth = depth.saturating_sub(1);
-        } else {
-            *depth += 1;
-        }
-    }
 }
 
 /// Detects closed YAML (`---` ... `---` / `...`) or TOML (`+++` ... `+++`)
@@ -423,23 +502,22 @@ fn detect_obsidian_callout_prefix(slice: &str) -> Option<usize> {
 fn scan_bare_urls(slice: &str, base_offset: usize, out: &mut Vec<ByteSpan>) {
     let mut i = 0usize;
     while i < slice.len() {
-        let rest = &slice[i..];
-        let rel = match (rest.find("https://"), rest.find("http://")) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => break,
+        let Some(rel) = slice[i..].find("http") else {
+            break;
         };
         let url_start = i + rel;
+        let scheme_len = if slice[url_start..].starts_with("https://") {
+            8
+        } else if slice[url_start..].starts_with("http://") {
+            7
+        } else {
+            i = url_start + 4;
+            continue;
+        };
         let preceded_by_alnum = slice[..url_start]
             .chars()
             .next_back()
             .is_some_and(|c| c.is_ascii_alphanumeric());
-        let scheme_len = if slice[url_start..].starts_with("https://") {
-            8
-        } else {
-            7
-        };
         if preceded_by_alnum {
             i = url_start + scheme_len;
             continue;
@@ -600,57 +678,56 @@ fn is_obsidian_tag_char(ch: char) -> bool {
 
 fn scan_obsidian_comments(
     text: &str,
-    body_start: usize,
-    protected: &[ByteSpan],
+    editable_spans: &[ByteSpan],
     directives: &mut Vec<ControlDirective>,
-    excludes: &mut Vec<ByteSpan>,
+    obsidian_comments: &mut Vec<ByteSpan>,
 ) {
-    let mut i = body_start;
-    let mut prot_idx = 0usize;
-    while i < text.len() {
-        while prot_idx < protected.len() && protected[prot_idx].end <= i {
-            prot_idx += 1;
-        }
-        if prot_idx < protected.len() && protected[prot_idx].start <= i {
-            i = protected[prot_idx].end;
-            continue;
-        }
-
-        if text[i..].starts_with("%%") {
-            let mut search = i + 2;
-            let mut found_end = None;
-            let mut p = prot_idx;
-            while search < text.len() {
-                while p < protected.len() && protected[p].end <= search {
-                    p += 1;
-                }
-                if p < protected.len() && protected[p].start <= search {
-                    search = protected[p].end;
-                    continue;
-                }
-                if text[search..].starts_with("%%") {
-                    found_end = Some(search + 2);
-                    break;
-                }
-                let ch = text[search..].chars().next().expect("valid UTF-8");
-                search += ch.len_utf8();
-            }
-
-            let Some(end) = found_end else {
-                // Unclosed `%%`: ignore so partial edits remain linted.
+    let mut open_start: Option<usize> = None;
+    for span in editable_spans {
+        let mut cur = span.start;
+        while cur < span.end {
+            let Some(rel) = text[cur..span.end].find("%%") else {
                 break;
             };
-            let span = ByteSpan::new(i, end);
-            if let Some(dir) = parse_obsidian_comment_directive(&text[i..end], span) {
-                directives.push(dir);
+            let pos = cur + rel;
+            if is_escaped_by_backslash(text, pos) {
+                cur = pos + 1;
+                continue;
             }
-            excludes.push(span);
-            i = end;
-        } else {
-            let ch = text[i..].chars().next().expect("valid UTF-8");
-            i += ch.len_utf8();
+            if let Some(start) = open_start.take() {
+                let end = pos + 2;
+                let comment_span = ByteSpan::new(start, end);
+                if let Some(dir) = parse_obsidian_comment_directive(&text[start..end], comment_span) {
+                    directives.push(dir);
+                }
+                obsidian_comments.push(comment_span);
+            } else {
+                open_start = Some(pos);
+            }
+            cur = pos + 2;
         }
     }
+}
+
+fn is_escaped_by_backslash(text: &str, pos: usize) -> bool {
+    let before = &text.as_bytes()[..pos];
+    let mut backslashes = 0usize;
+    for &b in before.iter().rev() {
+        if b == b'\\' {
+            backslashes += 1;
+        } else {
+            break;
+        }
+    }
+    backslashes % 2 == 1
+}
+
+fn spans_overlap(sorted_disjoint: &[ByteSpan], start: usize, end: usize) -> bool {
+    if sorted_disjoint.is_empty() {
+        return false;
+    }
+    let idx = sorted_disjoint.partition_point(|s| s.end <= start);
+    idx < sorted_disjoint.len() && sorted_disjoint[idx].start < end
 }
 
 fn normalize_exclude_ranges(text: &str, ranges: &[ByteSpan]) -> Vec<ByteSpan> {

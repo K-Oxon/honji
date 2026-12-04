@@ -113,8 +113,101 @@ fn parse_directive_body(body: &str, span: ByteSpan) -> Option<ControlDirective> 
     Some(ControlDirective { span, kind, rules })
 }
 
+/// Raw-text or ruby annotation elements whose inner content and comments are skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HtmlSkipTag {
+    Script,
+    Style,
+    Rt,
+    Rp,
+}
+
+/// Updates `stack` according to an HTML open or close tag token.
+///
+/// Enforces HTML5 raw-text isolation for `<script>` / `<style>` and implicit
+/// end-tag closure of `<rt>` / `<rp>` by subsequent `<rt>`, `<rp>`, or `</ruby>`.
+pub(crate) fn update_html_skip_stack(html: &str, stack: &mut Vec<HtmlSkipTag>) {
+    let trimmed = html.trim();
+    if !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return;
+    }
+    let inner = trimmed[1..trimmed.len() - 1].trim();
+    if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
+        return;
+    }
+    let is_self_closing = inner.ends_with('/');
+    let (is_close, rest) = if let Some(r) = inner.strip_prefix('/') {
+        (true, r.trim_start())
+    } else {
+        (false, inner)
+    };
+    if !is_close && is_self_closing {
+        return;
+    }
+    let tag_name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+
+    match stack.last().copied() {
+        Some(HtmlSkipTag::Script) => {
+            if is_close && tag_name == "script" {
+                stack.pop();
+            }
+            return;
+        }
+        Some(HtmlSkipTag::Style) => {
+            if is_close && tag_name == "style" {
+                stack.pop();
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    if is_close {
+        match tag_name.as_str() {
+            "rt" => {
+                if let Some(pos) = stack.iter().rposition(|&t| t == HtmlSkipTag::Rt) {
+                    stack.truncate(pos);
+                }
+            }
+            "rp" => {
+                if let Some(pos) = stack.iter().rposition(|&t| t == HtmlSkipTag::Rp) {
+                    stack.truncate(pos);
+                }
+            }
+            "ruby" | "rtc" => {
+                while matches!(stack.last(), Some(HtmlSkipTag::Rt | HtmlSkipTag::Rp)) {
+                    stack.pop();
+                }
+            }
+            _ => {}
+        }
+    } else {
+        match tag_name.as_str() {
+            "script" => stack.push(HtmlSkipTag::Script),
+            "style" => stack.push(HtmlSkipTag::Style),
+            "rt" => {
+                if matches!(stack.last(), Some(HtmlSkipTag::Rt | HtmlSkipTag::Rp)) {
+                    stack.pop();
+                }
+                stack.push(HtmlSkipTag::Rt);
+            }
+            "rp" => {
+                if matches!(stack.last(), Some(HtmlSkipTag::Rt | HtmlSkipTag::Rp)) {
+                    stack.pop();
+                }
+                stack.push(HtmlSkipTag::Rp);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Scans an HTML block slice for closed `<!-- ... -->` control directives,
-/// ignoring HTML tags/attributes and raw `<script>`/`<style>`/`<pre>` elements.
+/// ignoring HTML tags/attributes, `<rt>`/`<rp>`, and raw `<script>`/`<style>`/`<pre>`/`<textarea>` elements.
 pub fn extract_html_block_directives(
     src: &str,
     base_offset: usize,
@@ -122,6 +215,7 @@ pub fn extract_html_block_directives(
 ) {
     let bytes = src.as_bytes();
     let mut i = 0usize;
+    let mut skip_stack: Vec<HtmlSkipTag> = Vec::new();
     while i < bytes.len() {
         if src[i..].starts_with("<!--") {
             let Some(rel_end) = src[i + 4..].find("-->") else {
@@ -129,19 +223,25 @@ pub fn extract_html_block_directives(
                 break;
             };
             let end = i + 4 + rel_end + 3;
-            let span = ByteSpan::new(base_offset + i, base_offset + end);
-            if let Some(dir) = parse_html_comment_directive(&src[i..end], span) {
-                out.push(dir);
+            if skip_stack.is_empty() {
+                let span = ByteSpan::new(base_offset + i, base_offset + end);
+                if let Some(dir) = parse_html_comment_directive(&src[i..end], span) {
+                    out.push(dir);
+                }
             }
             i = end;
         } else if bytes[i] == b'<' {
             // Skip raw-text / preformatted HTML elements if present.
-            if let Some(after) = skip_raw_html_element(&src[i..]) {
+            if skip_stack.is_empty()
+                && let Some(after) = skip_raw_html_element(&src[i..])
+            {
                 i += after;
                 continue;
             }
             // Skip normal HTML tag (including quoted attributes so `<!--` inside attributes is ignored).
-            i = skip_html_tag(src, i);
+            let tag_end = skip_html_tag(src, i);
+            update_html_skip_stack(&src[i..tag_end], &mut skip_stack);
+            i = tag_end;
         } else {
             let ch = src[i..].chars().next().expect("valid UTF-8");
             i += ch.len_utf8();
@@ -150,8 +250,8 @@ pub fn extract_html_block_directives(
 }
 
 fn skip_raw_html_element(s: &str) -> Option<usize> {
-    let lower_prefix: String = s.chars().take(8).collect::<String>().to_ascii_lowercase();
-    for tag in ["script", "style", "pre"] {
+    let lower_prefix: String = s.chars().take(10).collect::<String>().to_ascii_lowercase();
+    for tag in ["script", "style", "pre", "textarea"] {
         let open = format!("<{tag}");
         if lower_prefix.starts_with(&open) {
             let after_name = s.as_bytes().get(open.len()).copied();
@@ -160,9 +260,8 @@ fn skip_raw_html_element(s: &str) -> Option<usize> {
                 Some(b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/')
             ) {
                 let open_end = skip_html_tag(s, 0);
-                let close_pat = format!("</{tag}>");
-                if let Some(close_pos) = find_ascii_case_insensitive(&s[open_end..], &close_pat) {
-                    return Some(open_end + close_pos + close_pat.len());
+                if let Some(close_end) = find_closing_raw_tag(&s[open_end..], tag) {
+                    return Some(open_end + close_end);
                 }
                 return Some(s.len());
             }
@@ -171,15 +270,22 @@ fn skip_raw_html_element(s: &str) -> Option<usize> {
     None
 }
 
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
+fn find_closing_raw_tag(haystack: &str, tag: &str) -> Option<usize> {
+    let prefix = format!("</{tag}");
+    let pb = prefix.as_bytes();
+    let hb = haystack.as_bytes();
+    if hb.len() < pb.len() + 1 {
         return None;
     }
-    let nb = needle.as_bytes();
-    let hb = haystack.as_bytes();
-    for i in 0..=hb.len() - nb.len() {
-        if haystack.is_char_boundary(i) && hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
-            return Some(i);
+    for i in 0..=hb.len() - pb.len() {
+        if haystack.is_char_boundary(i) && hb[i..i + pb.len()].eq_ignore_ascii_case(pb) {
+            let mut j = i + pb.len();
+            while j < hb.len() && matches!(hb[j], b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            if j < hb.len() && hb[j] == b'>' {
+                return Some(j + 1);
+            }
         }
     }
     None
@@ -274,9 +380,23 @@ impl ControlTimeline {
         let points: Vec<usize> = boundaries.into_iter().collect();
         let mut segments: Vec<ControlSegment> = Vec::with_capacity(points.len().saturating_sub(1));
 
+        let mut nl_starts: Vec<(usize, usize)> = Vec::with_capacity(next_line_rules.len());
+        let mut nl_ends: Vec<(usize, usize)> = Vec::with_capacity(next_line_rules.len());
+        for (idx, (nl_span, _)) in next_line_rules.iter().enumerate() {
+            nl_starts.push((nl_span.start.min(text_len), idx));
+            nl_ends.push((nl_span.end.min(text_len), idx));
+        }
+        nl_starts.sort_unstable();
+        nl_ends.sort_unstable();
+
         let mut global_depth = 0usize;
         let mut rule_depths: BTreeMap<String, usize> = BTreeMap::new();
         let mut dir_cursor = 0usize;
+
+        let mut nl_global_depth = 0usize;
+        let mut nl_rule_depths: BTreeMap<String, usize> = BTreeMap::new();
+        let mut nl_start_cursor = 0usize;
+        let mut nl_end_cursor = 0usize;
 
         for win in points.windows(2) {
             let seg_start = win[0];
@@ -318,26 +438,45 @@ impl ControlTimeline {
                 dir_cursor += 1;
             }
 
-            let mut state = if global_depth > 0 {
+            while nl_start_cursor < nl_starts.len() && nl_starts[nl_start_cursor].0 <= seg_start {
+                let rules = &next_line_rules[nl_starts[nl_start_cursor].1].1;
+                if rules.is_empty() {
+                    nl_global_depth += 1;
+                } else {
+                    for id in rules {
+                        *nl_rule_depths.entry(id.clone()).or_insert(0) += 1;
+                    }
+                }
+                nl_start_cursor += 1;
+            }
+            while nl_end_cursor < nl_ends.len() && nl_ends[nl_end_cursor].0 <= seg_start {
+                let rules = &next_line_rules[nl_ends[nl_end_cursor].1].1;
+                if rules.is_empty() {
+                    nl_global_depth = nl_global_depth.saturating_sub(1);
+                } else {
+                    for id in rules {
+                        if let Some(cnt) = nl_rule_depths.get_mut(id) {
+                            *cnt = cnt.saturating_sub(1);
+                            if *cnt == 0 {
+                                nl_rule_depths.remove(id);
+                            }
+                        }
+                    }
+                }
+                nl_end_cursor += 1;
+            }
+
+            let state = if global_depth > 0 || nl_global_depth > 0 {
                 RuleDisableState::All
-            } else if rule_depths.is_empty() {
+            } else if rule_depths.is_empty() && nl_rule_depths.is_empty() {
                 RuleDisableState::None
             } else {
-                RuleDisableState::Rules(rule_depths.keys().cloned().collect())
+                let mut combined: BTreeSet<String> = rule_depths.keys().cloned().collect();
+                combined.extend(nl_rule_depths.keys().cloned());
+                RuleDisableState::Rules(combined)
             };
 
             let seg_span = ByteSpan::new(seg_start, seg_end);
-            for (nl_span, rules) in &next_line_rules {
-                if seg_span.overlaps(*nl_span) {
-                    let nl_state = if rules.is_empty() {
-                        RuleDisableState::All
-                    } else {
-                        RuleDisableState::Rules(rules.iter().cloned().collect())
-                    };
-                    state = state.merge(&nl_state);
-                }
-            }
-
             if let Some(last) = segments.last_mut()
                 && last.span.end == seg_start
                 && last.state == state

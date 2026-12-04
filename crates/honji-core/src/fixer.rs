@@ -1,11 +1,12 @@
-use crate::engine::CompiledEngine;
+use crate::engine::{CompiledEngine, compose_kana_str};
 use crate::error::HonjiError;
 use crate::model::{ByteSpan, CheckOptions, Diagnostic, FixMode, FixResult, FixSafety, TextEdit};
 
 /// Computes non-overlapping, ascending `TextEdit`s from `diagnostics` under `mode`.
 ///
-/// Only diagnostics with `allow_autofix == true`, a single suggestion, and matching
-/// `FixSafety` eligibility (`Safe` for `SafeOnly`; `Safe | Unsafe` for `IncludeUnsafe`)
+/// Only diagnostics with `allow_autofix == true`, a single suggestion, matching
+/// `FixSafety` eligibility (`Safe` for `SafeOnly`; `Safe | Unsafe` for `IncludeUnsafe`),
+/// valid UTF-8 boundaries, and matching underlying text (allowing NFD/NFC kana equivalence)
 /// are converted into edits.
 #[must_use]
 pub fn compute_edits(text: &str, diagnostics: &[Diagnostic], mode: FixMode) -> Vec<TextEdit> {
@@ -24,6 +25,7 @@ pub fn compute_edits(text: &str, diagnostics: &[Diagnostic], mode: FixMode) -> V
                 && d.span.end <= text.len()
                 && text.is_char_boundary(d.span.start)
                 && text.is_char_boundary(d.span.end)
+                && span_matches_pattern(&text[d.span.start..d.span.end], &d.pattern)
         })
         .collect();
 
@@ -43,6 +45,10 @@ pub fn compute_edits(text: &str, diagnostics: &[Diagnostic], mode: FixMode) -> V
         });
     }
     edits
+}
+
+fn span_matches_pattern(slice: &str, pattern: &str) -> bool {
+    slice == pattern || compose_kana_str(slice).as_ref() == compose_kana_str(pattern).as_ref()
 }
 
 /// Applies `edits` to `text` in a single `O(N + M + D)` forward-copy pass.
@@ -84,20 +90,55 @@ pub fn apply_edits(text: &str, edits: &[TextEdit]) -> Result<String, HonjiError>
 }
 
 /// Runs a single fix pass and verifies idempotency by re-checking the output
-/// in memory under the same `options` and `mode`.
+/// in memory under the same `options` (with shifted `exclude_ranges`) and `mode`.
 pub(crate) fn fix_with_engine(
     engine: &CompiledEngine,
     text: &str,
     options: &CheckOptions,
     mode: FixMode,
 ) -> Result<FixResult, HonjiError> {
+    let pass = run_verified_fix_pass(engine, text, options, mode)?;
+    Ok(FixResult {
+        text: pass.text,
+        edits_applied: pass.edits.len(),
+        remaining_diagnostics: pass.remaining_diagnostics,
+        exclude_ranges: pass.exclude_ranges,
+    })
+}
+
+/// Computes edits and runs the same single-pass apply + re-check idempotency
+/// verification as [`fix_with_engine`].
+pub(crate) fn verified_edits_with_engine(
+    engine: &CompiledEngine,
+    text: &str,
+    options: &CheckOptions,
+    mode: FixMode,
+) -> Result<Vec<TextEdit>, HonjiError> {
+    Ok(run_verified_fix_pass(engine, text, options, mode)?.edits)
+}
+
+struct VerifiedFixPass {
+    edits: Vec<TextEdit>,
+    text: String,
+    remaining_diagnostics: Vec<Diagnostic>,
+    exclude_ranges: Vec<ByteSpan>,
+}
+
+fn run_verified_fix_pass(
+    engine: &CompiledEngine,
+    text: &str,
+    options: &CheckOptions,
+    mode: FixMode,
+) -> Result<VerifiedFixPass, HonjiError> {
     let diagnostics = engine.check(text, options)?;
     let edits = compute_edits(text, &diagnostics, mode);
     if edits.is_empty() {
-        return Ok(FixResult {
+        let normalized_excludes = normalize_exclude_ranges(text, &options.exclude_ranges);
+        return Ok(VerifiedFixPass {
+            edits,
             text: text.to_owned(),
-            edits_applied: 0,
             remaining_diagnostics: diagnostics,
+            exclude_ranges: normalized_excludes,
         });
     }
 
@@ -105,7 +146,8 @@ pub(crate) fn fix_with_engine(
 
     let mut recheck_options = options.clone();
     if !options.exclude_ranges.is_empty() {
-        recheck_options.exclude_ranges = shift_exclude_ranges(&options.exclude_ranges, &edits);
+        recheck_options.exclude_ranges =
+            shift_exclude_ranges(text, &options.exclude_ranges, &edits);
     }
 
     let remaining_diagnostics = engine.check(&fixed, &recheck_options)?;
@@ -122,31 +164,59 @@ pub(crate) fn fix_with_engine(
         });
     }
 
-    Ok(FixResult {
+    Ok(VerifiedFixPass {
+        edits,
         text: fixed,
-        edits_applied: edits.len(),
         remaining_diagnostics,
+        exclude_ranges: recheck_options.exclude_ranges,
     })
 }
 
-fn shift_exclude_ranges(ranges: &[ByteSpan], edits: &[TextEdit]) -> Vec<ByteSpan> {
+fn normalize_exclude_ranges(text: &str, ranges: &[ByteSpan]) -> Vec<ByteSpan> {
     ranges
         .iter()
-        .map(|r| {
-            let mut delta_start = 0isize;
-            let mut delta_end = 0isize;
-            for edit in edits {
-                let d = edit.replacement.len() as isize - (edit.span.end - edit.span.start) as isize;
-                if edit.span.end <= r.start {
-                    delta_start += d;
-                    delta_end += d;
-                } else if edit.span.end <= r.end {
-                    delta_end += d;
-                }
-            }
-            let start = (r.start as isize + delta_start).max(0) as usize;
-            let end = (r.end as isize + delta_end).max(start as isize) as usize;
-            ByteSpan::new(start, end)
+        .filter_map(|r| normalize_single_range(text, *r))
+        .collect()
+}
+
+fn normalize_single_range(text: &str, range: ByteSpan) -> Option<ByteSpan> {
+    let mut start = range.start.min(text.len());
+    let mut end = range.end.min(text.len());
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end < text.len() && !text.is_char_boundary(end) {
+        end += 1;
+    }
+    (start < end).then_some(ByteSpan::new(start, end))
+}
+
+fn shift_exclude_ranges(text: &str, ranges: &[ByteSpan], edits: &[TextEdit]) -> Vec<ByteSpan> {
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    if edits.is_empty() {
+        return normalize_exclude_ranges(text, ranges);
+    }
+
+    let mut prefix_deltas = Vec::with_capacity(edits.len() + 1);
+    prefix_deltas.push(0i128);
+    let mut running = 0i128;
+    for edit in edits {
+        running += edit.replacement.len() as i128 - (edit.span.end - edit.span.start) as i128;
+        prefix_deltas.push(running);
+    }
+
+    ranges
+        .iter()
+        .filter_map(|&r| {
+            let norm = normalize_single_range(text, r)?;
+            let k_start = edits.partition_point(|e| e.span.end <= norm.start);
+            let k_end = edits.partition_point(|e| e.span.end <= norm.end);
+            let new_start = (norm.start as i128 + prefix_deltas[k_start]).max(0) as usize;
+            let new_end =
+                (norm.end as i128 + prefix_deltas[k_end]).max(new_start as i128) as usize;
+            (new_start < new_end).then_some(ByteSpan::new(new_start, new_end))
         })
         .collect()
 }

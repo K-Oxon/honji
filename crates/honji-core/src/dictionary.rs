@@ -539,16 +539,36 @@ fn validate_runtime_rule(rule: &Rule, limits: &ResourceLimits) -> Result<(), Hon
             rule.id
         )));
     }
-    for ctx in rule
-        .preceded_by
-        .iter()
-        .chain(rule.not_preceded_by.iter())
-        .chain(rule.followed_by.iter())
-        .chain(rule.not_followed_by.iter())
-    {
+    for ctx in rule.preceded_by.iter().chain(rule.not_preceded_by.iter()) {
         if ctx.is_empty() {
             return Err(HonjiError::InvalidDictionary(format!(
                 "rule `{}` has empty context matcher",
+                rule.id
+            )));
+        }
+        if ctx == "@eos" {
+            return Err(HonjiError::InvalidDictionary(format!(
+                "rule `{}` cannot use `@eos` in preceded_by / not_preceded_by",
+                rule.id
+            )));
+        }
+        if ctx.starts_with('@') && !is_known_context_token(ctx) {
+            return Err(HonjiError::InvalidDictionary(format!(
+                "rule `{}` has unknown context token `{ctx}`",
+                rule.id
+            )));
+        }
+    }
+    for ctx in rule.followed_by.iter().chain(rule.not_followed_by.iter()) {
+        if ctx.is_empty() {
+            return Err(HonjiError::InvalidDictionary(format!(
+                "rule `{}` has empty context matcher",
+                rule.id
+            )));
+        }
+        if ctx == "@bos" {
+            return Err(HonjiError::InvalidDictionary(format!(
+                "rule `{}` cannot use `@bos` in followed_by / not_followed_by",
                 rule.id
             )));
         }

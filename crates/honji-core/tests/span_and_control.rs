@@ -137,3 +137,68 @@ fn control_directives_and_timeline() {
     // disable-next-line hit empty line after comment, so `e` is NOT disabled.
     assert_eq!(state_at("\ne\n"), RuleDisableState::None);
 }
+
+#[test]
+fn line_index_clamps_crlf_interior_columns_to_line_content_end() {
+    let idx = LineIndex::new("a\r\nb");
+    // Byte 2 is between `\r` and `\n`; absolute UTF-16 offset 2 is valid,
+    // while line/column clamps to line 0's content end (col 1) and round-trips.
+    assert_eq!(idx.utf16_offset_to_byte(2), Some(2));
+    assert_eq!(idx.utf16_pos(2), (0, 1));
+    assert_eq!(idx.char_pos(2), (1, 2));
+    assert_eq!(idx.utf16_pos_to_byte(0, 1), 1);
+    assert_eq!(idx.utf16_pos_to_byte(0, 2), 1);
+
+    let range = idx.utf16_range(ByteSpan::new(2, 4));
+    assert_eq!(range.start_offset, 2);
+    assert_eq!(range.end_offset, 4);
+    assert_eq!((range.start_line, range.start_column), (0, 1));
+    assert_eq!((range.end_line, range.end_column), (1, 1));
+}
+
+#[test]
+fn html_block_directives_ignore_script_style_pre_textarea_and_ruby_rt() {
+    let mut dirs = Vec::new();
+    let html = concat!(
+        "<script><!-- honji-enable --></script>",
+        "<style><!-- honji-enable --></style>",
+        "<textarea><!-- honji-enable --></textarea>",
+        "<ruby>漢<rt><!-- honji-enable --></ruby>",
+        "<!-- honji-disable kaizan -->",
+    );
+    extract_html_block_directives(html, 0, &mut dirs);
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(dirs[0].kind, DirectiveKind::Disable);
+    assert_eq!(dirs[0].rules, vec!["kaizan"]);
+}
+
+#[test]
+fn utf16_fixture_spans_match_line_index() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let fixture_path = manifest_dir
+        .join("../../fixtures/conformance/utf16_surrogate_crlf_bom.json");
+    let raw = std::fs::read_to_string(fixture_path).expect("read utf16 conformance fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let Some(input) = case["input"].as_str() else {
+            continue;
+        };
+        let idx = LineIndex::new(input);
+        for diag in case["expected_diagnostics"].as_array().unwrap() {
+            let b_start = diag["span"]["start"].as_u64().unwrap() as usize;
+            let b_end = diag["span"]["end"].as_u64().unwrap() as usize;
+            let u_start = diag["utf16_span"]["start"].as_u64().unwrap() as usize;
+            let u_end = diag["utf16_span"]["end"].as_u64().unwrap() as usize;
+            let range = idx.utf16_range(ByteSpan::new(b_start, b_end));
+            assert_eq!(
+                (range.start_offset, range.end_offset),
+                (u_start, u_end),
+                "case {}",
+                case["id"]
+            );
+            assert_eq!(idx.utf16_offset_to_byte(u_start), Some(b_start));
+            assert_eq!(idx.utf16_offset_to_byte(u_end), Some(b_end));
+        }
+    }
+}

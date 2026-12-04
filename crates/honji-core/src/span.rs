@@ -188,22 +188,32 @@ impl LineIndex {
     }
 
     /// Returns 1-indexed `(line, column)` where `column` counts Unicode scalar values.
+    ///
+    /// Offsets inside a line terminator (such as between `\r` and `\n`) clamp to the
+    /// line's content end column.
     #[must_use]
     pub fn char_pos(&self, byte_offset: usize) -> (usize, usize) {
         let clamped = self.clamp_to_char_boundary(byte_offset);
         let line_idx = self.line_of_byte(clamped);
-        let (_, char_off) = self.byte_to_utf16_and_char(clamped);
-        let col = char_off.saturating_sub(self.lines[line_idx].start_char);
+        let entry = &self.lines[line_idx];
+        let clamped_on_line = clamped.min(entry.content_end_byte);
+        let (_, char_off) = self.byte_to_utf16_and_char(clamped_on_line);
+        let col = char_off.saturating_sub(entry.start_char);
         (line_idx + 1, col + 1)
     }
 
     /// Returns 0-indexed `(line, column)` where `column` counts UTF-16 code units.
+    ///
+    /// Offsets inside a line terminator (such as between `\r` and `\n`) clamp to the
+    /// line's content end column so `(line, column)` round-trips with `utf16_pos_to_byte`.
     #[must_use]
     pub fn utf16_pos(&self, byte_offset: usize) -> (usize, usize) {
         let clamped = self.clamp_to_char_boundary(byte_offset);
         let line_idx = self.line_of_byte(clamped);
-        let (utf16_off, _) = self.byte_to_utf16_and_char(clamped);
-        let col = utf16_off.saturating_sub(self.lines[line_idx].start_utf16);
+        let entry = &self.lines[line_idx];
+        let clamped_on_line = clamped.min(entry.content_end_byte);
+        let (utf16_off, _) = self.byte_to_utf16_and_char(clamped_on_line);
+        let col = utf16_off.saturating_sub(entry.start_utf16);
         (line_idx, col)
     }
 

@@ -511,6 +511,7 @@ pub struct CheckOptions {
     pub format: FormatMode,
     #[serde(default)]
     pub flavor: MarkdownFlavor,
+    /// Half-open UTF-8 byte ranges bound to the input snapshot passed to the engine.
     #[serde(default)]
     pub exclude_ranges: Vec<ByteSpan>,
     #[serde(default)]
@@ -594,6 +595,9 @@ pub struct FixResult {
     pub text: String,
     pub edits_applied: usize,
     pub remaining_diagnostics: Vec<Diagnostic>,
+    /// Input `exclude_ranges` shifted into `text` coordinates for subsequent passes.
+    #[serde(default)]
+    pub exclude_ranges: Vec<ByteSpan>,
 }
 
 /// Resource ceilings enforced by `honji-core` to bound memory and CPU consumption.

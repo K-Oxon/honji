@@ -42,8 +42,10 @@ fn oracle_check(
 ) -> Vec<(usize, usize, String)> {
     let mut global_excls: Vec<(usize, usize)> = Vec::new();
     for ig in ignores {
-        for (idx, _) in text.match_indices(ig.as_str()) {
-            global_excls.push((idx, idx + ig.len()));
+        for (idx, _) in text.char_indices() {
+            if text[idx..].starts_with(ig.as_str()) {
+                global_excls.push((idx, idx + ig.len()));
+            }
         }
     }
 
@@ -51,11 +53,16 @@ fn oracle_check(
     for rule in rules {
         let mut rule_excls: Vec<(usize, usize)> = Vec::new();
         for ex in &rule.exclude {
-            for (idx, _) in text.match_indices(ex.as_str()) {
-                rule_excls.push((idx, idx + ex.len()));
+            for (idx, _) in text.char_indices() {
+                if text[idx..].starts_with(ex.as_str()) {
+                    rule_excls.push((idx, idx + ex.len()));
+                }
             }
         }
-        for (start, _) in text.match_indices(rule.pattern.as_str()) {
+        for (start, _) in text.char_indices() {
+            if !text[start..].starts_with(rule.pattern.as_str()) {
+                continue;
+            }
             let end = start + rule.pattern.len();
             if global_excls.iter().any(|&(a, b)| start < b && a < end) {
                 continue;
@@ -93,17 +100,24 @@ fn oracle_check(
         }
     }
 
-    candidates.sort_by(|a, b| {
-        (a.0, Reverse(a.1 - a.0), &a.2).cmp(&(b.0, Reverse(b.1 - b.0), &b.2))
-    });
-
+    // Independent selection specification: repeatedly locate the leftmost start >= cursor
+    // and pick the longest match at that start (tie-breaking by smallest rule ID).
     let mut chosen = Vec::new();
-    let mut last_end = 0usize;
-    for (s, e, id) in candidates {
-        if s >= last_end {
-            last_end = e;
-            chosen.push((s, e, id));
-        }
+    let mut cursor = 0usize;
+    while let Some(next_start) = candidates
+        .iter()
+        .filter(|(s, _, _)| *s >= cursor)
+        .map(|(s, _, _)| *s)
+        .min()
+    {
+        let best = candidates
+            .iter()
+            .filter(|(s, _, _)| *s == next_start)
+            .min_by(|a, b| Reverse(a.1).cmp(&Reverse(b.1)).then_with(|| a.2.cmp(&b.2)))
+            .cloned()
+            .expect("next_start came from candidates");
+        cursor = best.1;
+        chosen.push(best);
     }
     chosen
 }
@@ -173,6 +187,13 @@ fn leftmost_longest_counterexamples_from_spec() {
     let d3 = e3.check("書き損じた", &opts).unwrap();
     assert_eq!(d3.len(), 1);
     assert_eq!(d3[0].rule_id, "sonjita");
+
+    // 4. Self-overlapping exclusions cover all positions (e.g. `aa` on `aaa` suppresses all `a`).
+    let b4 = bundle_from_rules(vec![simple_rule("ra", "a", "X")], vec!["aa"]);
+    let e4 =
+        CompiledEngine::from_bundle(b4, Config::default(), &[], ResourceLimits::default()).unwrap();
+    assert!(e4.check("aaa", &opts).unwrap().is_empty());
+    assert_eq!(oracle_check("aaa", &[simple_rule("ra", "a", "X")], &["aa".to_owned()]), vec![]);
 }
 
 #[test]
@@ -209,6 +230,54 @@ fn nfd_kana_ivs_and_context_tokens() {
 
     // Preceded by hiragana violates `@bos | @kanji | @punct`.
     assert!(engine.check("あ改ざんを", &plain).unwrap().is_empty());
+
+    // Unguarded rule still rejects IVS and combining dakuten/handakuten on right boundary.
+    let unguarded = bundle_from_rules(
+        vec![
+            simple_rule("u-kaizan", "改ざん", "改竄"),
+            simple_rule("u-haka", "はか", "墓"),
+        ],
+        vec![],
+    );
+    let u_engine =
+        CompiledEngine::from_bundle(unguarded, Config::default(), &[], ResourceLimits::default())
+            .unwrap();
+    assert!(u_engine.check("改ざん\u{FE00}", &plain).unwrap().is_empty());
+    assert!(u_engine.check("改ざん\u{E0100}", &plain).unwrap().is_empty());
+    assert!(u_engine.check("はか\u{3099}", &plain).unwrap().is_empty());
+    assert!(u_engine.check("はか\u{309A}", &plain).unwrap().is_empty());
+
+    // NFD ignore_patterns and NFD literal context guards apply identically to NFD and NFC input.
+    let mut r_guard = simple_rule("nfd-guard", "改ざん", "改竄");
+    r_guard.not_preceded_by = vec!["か\u{3099}".to_owned()];
+    let mut r_haka = simple_rule("nfd-haka", "はか", "墓");
+    r_haka.not_preceded_by = vec!["こ".to_owned()];
+    let nfd_cfg = Config {
+        ignore_patterns: vec!["改さ\u{3099}ん".to_owned()],
+        ..Config::default()
+    };
+    let nfd_engine = CompiledEngine::from_bundle(
+        bundle_from_rules(vec![r_guard, r_haka], vec![]),
+        nfd_cfg,
+        &[],
+        ResourceLimits::default(),
+    )
+    .unwrap();
+    assert!(nfd_engine.check("改さ\u{3099}ん", &plain).unwrap().is_empty());
+    assert!(nfd_engine.check("改ざん", &plain).unwrap().is_empty());
+    // NFD literal context guard `か\u{3099}` matches composed `が`? Wait: check with `r_haka`!
+    let mut r_kison_nfd = simple_rule("nfd-ctx", "き損", "毀損");
+    r_kison_nfd.not_preceded_by = vec!["か\u{3099}".to_owned()];
+    let nfd_ctx_engine = CompiledEngine::from_bundle(
+        bundle_from_rules(vec![r_kison_nfd], vec![]),
+        Config::default(),
+        &[],
+        ResourceLimits::default(),
+    )
+    .unwrap();
+    assert!(nfd_ctx_engine.check("がき損", &plain).unwrap().is_empty());
+    assert!(nfd_ctx_engine.check("か\u{3099}き損", &plain).unwrap().is_empty());
+    assert_eq!(nfd_ctx_engine.check("あき損", &plain).unwrap().len(), 1);
 }
 
 #[test]
@@ -311,6 +380,44 @@ fn resource_limits_and_validator_checks() {
         })
     ));
 
+    // max_diagnostics boundary: exactly `limit` passes, `limit + 1` errors.
+    let diag_limits = ResourceLimits {
+        max_diagnostics: 2,
+        ..ResourceLimits::default()
+    };
+    let diag_engine = CompiledEngine::from_bundle(
+        bundle_from_rules(vec![simple_rule("r1", "a", "x")], vec![]),
+        Config::default(),
+        &[],
+        diag_limits,
+    )
+    .unwrap();
+    assert_eq!(
+        diag_engine.check("aa", &CheckOptions::default()).unwrap().len(),
+        2
+    );
+    assert!(matches!(
+        diag_engine.check("aaa", &CheckOptions::default()),
+        Err(HonjiError::LimitExceeded {
+            kind: "max_diagnostics",
+            limit: 2
+        })
+    ));
+
+    // Shared exclude pattern across multiple rules still suppresses all sharing rules cleanly.
+    let mut r_shared_1 = simple_rule("rs1", "甲乙", "X");
+    r_shared_1.exclude = vec!["甲乙丙".to_owned()];
+    let mut r_shared_2 = simple_rule("rs2", "乙丙", "Y");
+    r_shared_2.exclude = vec!["甲乙丙".to_owned()];
+    let shared_engine = CompiledEngine::from_bundle(
+        bundle_from_rules(vec![r_shared_1, r_shared_2], vec![]),
+        Config::default(),
+        &[],
+        ResourceLimits::default(),
+    )
+    .unwrap();
+    assert!(shared_engine.check("甲乙丙", &CheckOptions::default()).unwrap().is_empty());
+
     // Validator tests
     let mut bad_tier3 = simple_rule("Bad_ID", "漢", "漢字");
     bad_tier3.fix = FixSafety::Safe;
@@ -355,9 +462,54 @@ fn resource_limits_and_validator_checks() {
         pass: vec!["名誉毀損で訴える".to_owned(), "名誉を守る".to_owned()],
     };
     bad_bundle.dictionaries[0].meta.tier = Tier::Tier1;
-    bad_bundle.dictionaries[0].rules = vec![good];
+    bad_bundle.dictionaries[0].rules = vec![good.clone()];
     let ok_report = validate_bundle(&bad_bundle, &[]);
     assert!(!ok_report.has_errors(), "unexpected issues: {ok_report:#?}");
+
+    // tests.pass must have zero diagnostics across ALL enabled rules, not just the rule's own ID.
+    let mut masked_pass = simple_rule("other-rule", "器物き損", "器物毀損");
+    masked_pass.tests = RuleTests {
+        hit: vec![["器物き損だ".to_owned(), "器物毀損だ".to_owned()]],
+        pass: vec!["名誉き損で訴える".to_owned()],
+    };
+    bad_bundle.dictionaries[0].rules = vec![good, masked_pass];
+    let pass_report = validate_bundle(&bad_bundle, &[]);
+    assert!(
+        pass_report.issues.iter().any(|i| i.check == "tests-pass"),
+        "expected tests-pass failure when another rule fires: {pass_report:#?}"
+    );
+
+    // Safe rule with ineffective @eos/@bos guards, empty/whitespace sources, or unguarded kana endpoint fails.
+    let mut bogus_safe = simple_rule("bogus-safe", "は書", "葉書");
+    bogus_safe.fix = FixSafety::Safe;
+    bogus_safe.not_preceded_by = vec!["@eos".to_owned()];
+    bogus_safe.not_followed_by = vec!["@bos".to_owned()];
+    bogus_safe.sources = vec![" ".to_owned()];
+    bogus_safe.tests = RuleTests {
+        hit: vec![
+            ["は書を書く".to_owned(), "葉書を書く".to_owned()],
+            ["は書だ".to_owned(), "葉書だ".to_owned()],
+        ],
+        pass: vec!["葉書".to_owned(), "正常".to_owned()],
+    };
+    bad_bundle.dictionaries[0].rules = vec![bogus_safe];
+    let bogus_report = validate_bundle(&bad_bundle, &[]);
+    assert!(bogus_report.has_errors());
+    assert!(bogus_report.issues.iter().any(|i| i.check == "safe-fix"));
+    assert!(bogus_report.issues.iter().any(|i| i.check == "schema"));
+
+    // Runtime rule loader also rejects nonsensical @eos in preceded_by / @bos in followed_by.
+    let mut bad_runtime = simple_rule("bad-ctx", "甲", "乙");
+    bad_runtime.not_preceded_by = vec!["@eos".to_owned()];
+    assert!(matches!(
+        CompiledEngine::from_bundle(
+            bundle_from_rules(vec![bad_runtime], vec![]),
+            Config::default(),
+            &[],
+            ResourceLimits::default(),
+        ),
+        Err(HonjiError::InvalidDictionary(_))
+    ));
 }
 
 proptest! {
@@ -367,12 +519,14 @@ proptest! {
         shuffle_seed in any::<u64>(),
     ) {
         let mut rules = vec![
+            simple_rule("r-a", "a", "A"),
             simple_rule("r-ab", "ab", "AB"),
             simple_rule("r-abc", "abc", "ABC"),
+            simple_rule("r-aba", "aba", "ABA"),
             {
                 let mut r = simple_rule("r-ka", "あか", "赤");
                 r.not_followed_by = vec!["い".to_owned()];
-                r.exclude = vec!["あかき".to_owned()];
+                r.exclude = vec!["あかき".to_owned(), "あかあ".to_owned()];
                 r
             },
             {
@@ -391,13 +545,13 @@ proptest! {
             rules.swap(i, j);
         }
 
-        let ignores = vec!["cd".to_owned(), "うえ".to_owned()];
+        let ignores = vec!["aa".to_owned(), "cd".to_owned(), "かか".to_owned(), "うえ".to_owned()];
         let expected = oracle_check(&text, &rules, &ignores);
 
-        let bundle = bundle_from_rules(rules, vec!["cd"]);
+        let bundle = bundle_from_rules(rules, vec!["aa", "cd"]);
         let config = Config {
             profile: Some(Profile::Conservative),
-            ignore_patterns: vec!["うえ".to_owned()],
+            ignore_patterns: vec!["かか".to_owned(), "うえ".to_owned()],
             ..Config::default()
         };
         let engine = CompiledEngine::from_bundle(bundle, config, &[], ResourceLimits::default())

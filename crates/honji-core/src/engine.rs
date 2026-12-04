@@ -1,5 +1,6 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use daachorse::CharwiseDoubleArrayAhoCorasick;
 
@@ -9,12 +10,13 @@ use crate::dictionary::{
 };
 use crate::error::HonjiError;
 use crate::fixer;
-use crate::markdown::extract_editable_spans;
+use crate::markdown::extract_editable_spans_lazy;
 use crate::model::{
     BuiltinBundle, ByteSpan, CheckOptions, Config, Diagnostic, DictionaryFile, FixMode, FixResult,
     LoadedRule, ResourceLimits, RuleInfo, Suggestion, TextEdit,
 };
-use crate::span::LineIndex;
+
+const MAX_DIAGNOSTIC_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 struct ExpandedEntry {
@@ -23,10 +25,18 @@ struct ExpandedEntry {
     suggestions: Vec<Suggestion>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct ExclusionMeta {
     is_global: bool,
-    rule_indices: Vec<usize>,
+    has_rule_refs: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CompiledContext {
+    preceded_by: Vec<String>,
+    not_preceded_by: Vec<String>,
+    followed_by: Vec<String>,
+    not_followed_by: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +53,8 @@ pub struct CompiledEngine {
     limits: ResourceLimits,
     dictionary_version: String,
     rules: Vec<LoadedRule>,
+    rule_contexts: Vec<CompiledContext>,
+    rule_exclude_ids: Vec<Vec<usize>>,
     expanded_entries: Vec<ExpandedEntry>,
     rule_ac: Option<CharwiseDoubleArrayAhoCorasick<usize>>,
     excl_metas: Vec<ExclusionMeta>,
@@ -152,7 +164,15 @@ impl CompiledEngine {
         };
 
         // 2. Build Exclusion automaton (MatchKind::Standard via `with_values`).
-        let mut excl_map: BTreeMap<String, ExclusionMeta> = BTreeMap::new();
+        // All exclusion patterns are normalized with kana composition so they match
+        // against `MatchingView` identically for both NFC and NFD inputs/configs.
+        #[derive(Default)]
+        struct ExclBuildMeta {
+            is_global: bool,
+            rule_indices: Vec<usize>,
+        }
+
+        let mut excl_map: BTreeMap<String, ExclBuildMeta> = BTreeMap::new();
         for entry in &bundle.protected.entries {
             if entry.pattern.is_empty() {
                 return Err(HonjiError::InvalidDictionary(
@@ -165,7 +185,8 @@ impl CompiledEngine {
                     limit: limits.max_pattern_bytes,
                 });
             }
-            excl_map.entry(entry.pattern.clone()).or_default().is_global = true;
+            let normalized = compose_kana_str(&entry.pattern).into_owned();
+            excl_map.entry(normalized).or_default().is_global = true;
         }
         for pat in &config.ignore_patterns {
             if pat.is_empty() {
@@ -179,12 +200,14 @@ impl CompiledEngine {
                     limit: limits.max_pattern_bytes,
                 });
             }
-            excl_map.entry(pat.clone()).or_default().is_global = true;
+            let normalized = compose_kana_str(pat).into_owned();
+            excl_map.entry(normalized).or_default().is_global = true;
         }
         for (rule_idx, loaded) in rules.iter().enumerate() {
             for ex in &loaded.rule.exclude {
+                let normalized = compose_kana_str(ex).into_owned();
                 excl_map
-                    .entry(ex.clone())
+                    .entry(normalized)
                     .or_default()
                     .rule_indices
                     .push(rule_idx);
@@ -193,11 +216,50 @@ impl CompiledEngine {
 
         let mut excl_metas = Vec::with_capacity(excl_map.len());
         let mut excl_patvals = Vec::with_capacity(excl_map.len());
+        let mut rule_exclude_ids = vec![Vec::new(); rules.len()];
         for (pat, meta) in excl_map {
             let idx = excl_metas.len();
-            excl_metas.push(meta);
+            for &rule_idx in &meta.rule_indices {
+                if rule_exclude_ids[rule_idx].last().copied() != Some(idx) {
+                    rule_exclude_ids[rule_idx].push(idx);
+                }
+            }
+            excl_metas.push(ExclusionMeta {
+                is_global: meta.is_global,
+                has_rule_refs: !meta.rule_indices.is_empty(),
+            });
             excl_patvals.push((pat, idx));
         }
+
+        let rule_contexts: Vec<CompiledContext> = rules
+            .iter()
+            .map(|loaded| CompiledContext {
+                preceded_by: loaded
+                    .rule
+                    .preceded_by
+                    .iter()
+                    .map(|s| compose_kana_str(s).into_owned())
+                    .collect(),
+                not_preceded_by: loaded
+                    .rule
+                    .not_preceded_by
+                    .iter()
+                    .map(|s| compose_kana_str(s).into_owned())
+                    .collect(),
+                followed_by: loaded
+                    .rule
+                    .followed_by
+                    .iter()
+                    .map(|s| compose_kana_str(s).into_owned())
+                    .collect(),
+                not_followed_by: loaded
+                    .rule
+                    .not_followed_by
+                    .iter()
+                    .map(|s| compose_kana_str(s).into_owned())
+                    .collect(),
+            })
+            .collect();
 
         let exclusion_ac = if excl_patvals.is_empty() {
             None
@@ -213,6 +275,8 @@ impl CompiledEngine {
             limits,
             dictionary_version: bundle.dictionary_version,
             rules,
+            rule_contexts,
+            rule_exclude_ids,
             expanded_entries,
             rule_ac,
             excl_metas,
@@ -232,8 +296,7 @@ impl CompiledEngine {
             return Ok(Vec::new());
         }
 
-        let line_index = LineIndex::new(text);
-        let editable_spans = extract_editable_spans(text, &self.config, options, &line_index);
+        let editable_spans = extract_editable_spans_lazy(text, &self.config, options);
         let Some(rule_ac) = &self.rule_ac else {
             return Ok(Vec::new());
         };
@@ -246,9 +309,10 @@ impl CompiledEngine {
             let view = MatchingView::new(raw_slice);
             let view_str = view.as_str();
 
-            // Step 4: Enumerate and merge exclusions within this editable span.
+            // Step 4: Enumerate and merge exclusions within this editable span without
+            // duplicating matched spans across rules that share an exclude pattern.
             let mut global_excls: Vec<ByteSpan> = Vec::new();
-            let mut rule_excls: BTreeMap<usize, Vec<ByteSpan>> = BTreeMap::new();
+            let mut excl_matches: HashMap<usize, Vec<ByteSpan>> = HashMap::new();
 
             if let Some(excl_ac) = &self.exclusion_ac {
                 for m in excl_ac.find_overlapping_iter(view_str) {
@@ -260,17 +324,18 @@ impl CompiledEngine {
                         });
                     }
                     let span = ByteSpan::new(m.start(), m.end());
-                    let meta = &self.excl_metas[m.value()];
+                    let excl_id = m.value();
+                    let meta = self.excl_metas[excl_id];
                     if meta.is_global {
                         global_excls.push(span);
                     }
-                    for &rule_idx in &meta.rule_indices {
-                        rule_excls.entry(rule_idx).or_default().push(span);
+                    if meta.has_rule_refs {
+                        excl_matches.entry(excl_id).or_default().push(span);
                     }
                 }
             }
             sort_and_merge_spans(&mut global_excls);
-            for list in rule_excls.values_mut() {
+            for list in excl_matches.values_mut() {
                 sort_and_merge_spans(list);
             }
 
@@ -297,9 +362,12 @@ impl CompiledEngine {
                 if spans_overlap(&global_excls, vs, ve) {
                     continue;
                 }
-                if rule_excls
-                    .get(&entry.rule_idx)
-                    .is_some_and(|list| spans_overlap(list, vs, ve))
+                if !excl_matches.is_empty()
+                    && self.rule_exclude_ids[entry.rule_idx].iter().any(|excl_id| {
+                        excl_matches
+                            .get(excl_id)
+                            .is_some_and(|list| spans_overlap(list, vs, ve))
+                    })
                 {
                     continue;
                 }
@@ -316,7 +384,7 @@ impl CompiledEngine {
                 }
 
                 // Deterministic context checks strictly bounded to this EditableSpan.
-                if !matches_context(&loaded.rule, &view_str[..vs], &view_str[ve..]) {
+                if !matches_context(&self.rule_contexts[entry.rule_idx], &view_str[..vs], &view_str[ve..]) {
                     continue;
                 }
 
@@ -347,14 +415,34 @@ impl CompiledEngine {
         });
 
         let mut diagnostics = Vec::new();
+        let mut total_diag_bytes = 0usize;
         let mut last_end = 0usize;
         for cand in valid_candidates {
             if cand.orig_span.start < last_end {
                 continue;
             }
-            last_end = cand.orig_span.end;
+            if diagnostics.len() >= self.limits.max_diagnostics {
+                return Err(HonjiError::LimitExceeded {
+                    kind: "max_diagnostics",
+                    limit: self.limits.max_diagnostics,
+                });
+            }
             let loaded = &self.rules[cand.rule_idx];
             let entry = &self.expanded_entries[cand.entry_idx];
+            let diag_bytes = diagnostic_byte_size(
+                &loaded.rule.id,
+                &entry.pattern,
+                &entry.suggestions,
+                &loaded.rule.note,
+            );
+            total_diag_bytes = total_diag_bytes.saturating_add(diag_bytes);
+            if total_diag_bytes > MAX_DIAGNOSTIC_OUTPUT_BYTES {
+                return Err(HonjiError::LimitExceeded {
+                    kind: "max_diagnostic_bytes",
+                    limit: MAX_DIAGNOSTIC_OUTPUT_BYTES,
+                });
+            }
+            last_end = cand.orig_span.end;
             diagnostics.push(Diagnostic {
                 rule_id: loaded.rule.id.clone(),
                 tier: loaded.tier,
@@ -367,12 +455,6 @@ impl CompiledEngine {
                 note: (!loaded.rule.note.is_empty()).then(|| loaded.rule.note.clone()),
                 span: cand.orig_span,
             });
-            if diagnostics.len() > self.limits.max_diagnostics {
-                return Err(HonjiError::LimitExceeded {
-                    kind: "max_diagnostics",
-                    limit: self.limits.max_diagnostics,
-                });
-            }
         }
 
         Ok(diagnostics)
@@ -392,6 +474,19 @@ impl CompiledEngine {
     /// Applies `edits` to `text` in a single `O(N + M + D)` forward-copy pass.
     pub fn apply_edits(text: &str, edits: &[TextEdit]) -> Result<String, HonjiError> {
         fixer::apply_edits(text, edits)
+    }
+
+    /// Computes verified, idempotent non-overlapping text edits for `text` under `options` and `mode`.
+    ///
+    /// Runs the same single-pass apply and re-check verification as [`Self::fix`], returning
+    /// `Err(HonjiError::NonIdempotentFix { .. })` if any editable span remains under `mode`.
+    pub fn verified_edits(
+        &self,
+        text: &str,
+        options: &CheckOptions,
+        mode: FixMode,
+    ) -> Result<Vec<TextEdit>, HonjiError> {
+        fixer::verified_edits_with_engine(self, text, options, mode)
     }
 
     /// Runs an idempotent automatic fix pass over `text`.
@@ -435,6 +530,55 @@ impl CompiledEngine {
     pub const fn config(&self) -> &Config {
         &self.config
     }
+
+    /// Returns the configured resource ceilings for this engine.
+    #[must_use]
+    pub const fn limits(&self) -> ResourceLimits {
+        self.limits
+    }
+}
+
+/// Composes NFD kana + combining dakuten/handakuten (`U+3099`/`U+309A`) into NFC kana.
+#[must_use]
+pub(crate) fn compose_kana_str(slice: &str) -> Cow<'_, str> {
+    if !slice.contains('\u{3099}') && !slice.contains('\u{309A}') {
+        return Cow::Borrowed(slice);
+    }
+
+    let mut view = String::with_capacity(slice.len());
+    let mut iter = slice.char_indices().peekable();
+    while let Some((_, ch)) = iter.next() {
+        let out_ch = if let Some(&(_, next_ch)) = iter.peek()
+            && let Some(composed) = compose_kana_pair(ch, next_ch)
+        {
+            iter.next();
+            composed
+        } else {
+            ch
+        };
+        view.push(out_ch);
+    }
+    Cow::Owned(view)
+}
+
+fn diagnostic_byte_size(
+    rule_id: &str,
+    pattern: &str,
+    suggestions: &[Suggestion],
+    note: &str,
+) -> usize {
+    let sugg_bytes: usize = suggestions
+        .iter()
+        .map(|s| {
+            s.text.len()
+                + s.reading.as_ref().map_or(0, String::len)
+                + s.readings
+                    .as_ref()
+                    .map_or(0, |v| v.iter().map(String::len).sum())
+                + s.gloss.as_ref().map_or(0, String::len)
+        })
+        .sum();
+    rule_id.len() + pattern.len() + note.len() + sugg_bytes
 }
 
 enum MatchingView<'a> {
@@ -594,31 +738,31 @@ fn starts_with_combining_or_ivs(s: &str) -> bool {
     })
 }
 
-fn matches_context(rule: &crate::model::Rule, before: &str, after: &str) -> bool {
-    if !rule.preceded_by.is_empty()
-        && !rule
+fn matches_context(ctx: &CompiledContext, before: &str, after: &str) -> bool {
+    if !ctx.preceded_by.is_empty()
+        && !ctx
             .preceded_by
             .iter()
             .any(|cond| matches_before(cond, before))
     {
         return false;
     }
-    if rule
+    if ctx
         .not_preceded_by
         .iter()
         .any(|cond| matches_before(cond, before))
     {
         return false;
     }
-    if !rule.followed_by.is_empty()
-        && !rule
+    if !ctx.followed_by.is_empty()
+        && !ctx
             .followed_by
             .iter()
             .any(|cond| matches_after(cond, after))
     {
         return false;
     }
-    if rule
+    if ctx
         .not_followed_by
         .iter()
         .any(|cond| matches_after(cond, after))

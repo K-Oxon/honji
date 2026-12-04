@@ -385,11 +385,16 @@ pub fn validate_bundle(bundle: &BuiltinBundle, extra_dicts: &[DictionaryFile]) -
             for input in &rule.tests.pass {
                 match engine.check(input, &plain_opts) {
                     Ok(diags) => {
-                        if diags.iter().any(|d| d.rule_id == rule.id) {
+                        if !diags.is_empty() {
+                            let ids: Vec<&str> =
+                                diags.iter().map(|d| d.rule_id.as_str()).collect();
                             report.error(
                                 Some(&rule.id),
                                 "tests-pass",
-                                format!("tests.pass input `{input}` unexpectedly triggered `{}`", rule.id),
+                                format!(
+                                    "tests.pass input `{input}` unexpectedly triggered rule(s) [{}]",
+                                    ids.join(", ")
+                                ),
                             );
                         }
                     }
@@ -440,7 +445,7 @@ fn validate_rule_schema(rule: &Rule, report: &mut ValidatorReport) {
             "non-verb rules must not specify `conj`",
         );
     }
-    if rule.note.is_empty() {
+    if rule.note.trim().is_empty() {
         report.error(Some(&rule.id), "schema", "note must not be empty");
     }
     if rule.note.contains(['\t', '\n', '\r']) {
@@ -450,7 +455,18 @@ fn validate_rule_schema(rule: &Rule, report: &mut ValidatorReport) {
             "note must not contain tabs or newlines",
         );
     }
-    if rule.note_status == NoteStatus::Verified && rule.sources.is_empty() {
+    for src in &rule.sources {
+        if src.trim().is_empty() {
+            report.error(
+                Some(&rule.id),
+                "schema",
+                "sources must not contain empty or whitespace-only entries",
+            );
+        }
+    }
+    if rule.note_status == NoteStatus::Verified
+        && rule.sources.iter().all(|s| s.trim().is_empty())
+    {
         report.error(
             Some(&rule.id),
             "schema",
@@ -493,15 +509,32 @@ fn validate_rule_schema(rule: &Rule, report: &mut ValidatorReport) {
         }
     }
 
-    for ctx in rule
-        .preceded_by
-        .iter()
-        .chain(rule.not_preceded_by.iter())
-        .chain(rule.followed_by.iter())
-        .chain(rule.not_followed_by.iter())
-    {
+    for ctx in rule.preceded_by.iter().chain(rule.not_preceded_by.iter()) {
         if ctx.is_empty() {
             report.error(Some(&rule.id), "schema", "context matcher must not be empty");
+        } else if ctx == "@eos" {
+            report.error(
+                Some(&rule.id),
+                "schema",
+                "`@eos` is not valid in preceded_by / not_preceded_by",
+            );
+        } else if ctx.starts_with('@') && !is_known_context_token(ctx) {
+            report.error(
+                Some(&rule.id),
+                "schema",
+                format!("unknown context token `{ctx}`"),
+            );
+        }
+    }
+    for ctx in rule.followed_by.iter().chain(rule.not_followed_by.iter()) {
+        if ctx.is_empty() {
+            report.error(Some(&rule.id), "schema", "context matcher must not be empty");
+        } else if ctx == "@bos" {
+            report.error(
+                Some(&rule.id),
+                "schema",
+                "`@bos` is not valid in followed_by / not_followed_by",
+            );
         } else if ctx.starts_with('@') && !is_known_context_token(ctx) {
             report.error(
                 Some(&rule.id),
@@ -591,7 +624,7 @@ fn validate_safe_fix_conditions(rule: &Rule, report: &mut ValidatorReport) {
             "safe rule must have note_status = \"verified\"",
         );
     }
-    if rule.sources.is_empty() {
+    if !rule.sources.iter().any(|s| !s.trim().is_empty()) {
         report.error(
             Some(&rule.id),
             "safe-fix",
@@ -606,18 +639,33 @@ fn validate_safe_fix_conditions(rule: &Rule, report: &mut ValidatorReport) {
         .chars()
         .next()
         .is_some_and(|c| is_hiragana(c) || is_katakana(c));
-    let has_guard = !rule.preceded_by.is_empty()
-        || !rule.not_preceded_by.is_empty()
-        || !rule.followed_by.is_empty()
-        || !rule.not_followed_by.is_empty()
-        || !rule.exclude.is_empty();
+    let ends_with_kana = rule
+        .pattern
+        .chars()
+        .next_back()
+        .is_some_and(|c| is_hiragana(c) || is_katakana(c));
+    let has_before_guard = rule
+        .preceded_by
+        .iter()
+        .chain(rule.not_preceded_by.iter())
+        .any(|c| !c.is_empty() && c != "@eos" && (!c.starts_with('@') || is_known_context_token(c)));
+    let has_after_guard = rule
+        .followed_by
+        .iter()
+        .chain(rule.not_followed_by.iter())
+        .any(|c| !c.is_empty() && c != "@bos" && (!c.starts_with('@') || is_known_context_token(c)));
+    let has_exclude_guard = rule
+        .exclude
+        .iter()
+        .any(|ex| !ex.is_empty() && ex != &rule.pattern && ex.contains(&rule.pattern));
+    let has_guard = has_before_guard || has_after_guard || has_exclude_guard;
 
-    if char_count < 2 || !has_kanji || (starts_with_kana && !has_guard) {
+    if char_count < 2 || !has_kanji || ((starts_with_kana || ends_with_kana) && !has_guard) {
         report.error(
             Some(&rule.id),
             "safe-fix",
             format!(
-                "safe rule pattern `{}` must be a compound (>=2 chars with kanji) and kana-initial patterns require context guards or exclude",
+                "safe rule pattern `{}` must be a compound (>=2 chars with kanji) and kana-endpoint patterns require an effective context guard or exclude",
                 rule.pattern
             ),
         );
