@@ -1,13 +1,15 @@
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use honji_core::{
-    CheckOptions, CompiledEngine, Config, Diagnostic as CoreDiagnostic, FixMode, FixSafety,
-    FormatMode, LineIndex, NoteStatus, ResourceLimits, RuleInfo, Severity, Suggestion,
+    CheckOptions, CompiledEngine, Config, Diagnostic as CoreDiagnostic, DictionaryFile, FixMode,
+    FixSafety, FormatMode, LineIndex, NoteStatus, ResourceLimits, RuleInfo, Severity, Suggestion,
     TOOL_VERSION, builtin_bundle,
 };
+use ignore::gitignore::Gitignore;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
@@ -32,7 +34,10 @@ use lsp_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::config::{LoadedConfig, load_config_for_target};
+use crate::config::{
+    LoadedConfig, build_exclude_matcher, canonicalize_or_lexical, load_config_with_boundary,
+    resolve_virtual_path,
+};
 use crate::error::CliError;
 
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(180);
@@ -54,20 +59,34 @@ struct DiagnosticData {
 struct CachedEngine {
     engine: Arc<CompiledEngine>,
     rules_by_id: HashMap<String, RuleInfo>,
+    extra_rule_ids: HashSet<String>,
+    extra_dicts: Vec<DictionaryFile>,
+    exclude_matcher: Option<Gitignore>,
     config_path: Option<PathBuf>,
     watched_paths: Vec<PathBuf>,
-    watched_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 impl CachedEngine {
     fn from_loaded(loaded: LoadedConfig) -> Result<Self, CliError> {
         let watched_paths = collect_watched_paths(&loaded);
-        let watched_mtimes = snapshot_mtimes(&watched_paths);
         let config_path = loaded.config_path;
+        let config_base_dir = config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| loaded.workspace_root.clone());
+        let exclude_matcher =
+            build_exclude_matcher(&config_base_dir, &loaded.config.exclude_paths)?;
+        let extra_rule_ids: HashSet<String> = loaded
+            .extra_dicts
+            .iter()
+            .flat_map(|d| d.rules.iter().map(|r| r.id.clone()))
+            .collect();
+        let extra_dicts = loaded.extra_dicts;
         let engine = CompiledEngine::from_bundle(
             builtin_bundle(),
             loaded.config,
-            &loaded.extra_dicts,
+            &extra_dicts,
             ResourceLimits::default(),
         )?;
         let rules_by_id = engine
@@ -78,9 +97,11 @@ impl CachedEngine {
         Ok(Self {
             engine: Arc::new(engine),
             rules_by_id,
+            extra_rule_ids,
+            extra_dicts,
+            exclude_matcher,
             config_path,
             watched_paths,
-            watched_mtimes,
         })
     }
 
@@ -98,14 +119,34 @@ impl CachedEngine {
         Ok(Self {
             engine: Arc::new(engine),
             rules_by_id,
+            extra_rule_ids: HashSet::new(),
+            extra_dicts: Vec::new(),
+            exclude_matcher: None,
             config_path: None,
             watched_paths: Vec::new(),
-            watched_mtimes: Vec::new(),
         })
     }
 
-    fn mtimes_changed(&self) -> bool {
-        snapshot_mtimes(&self.watched_paths) != self.watched_mtimes
+    fn matches_loaded(&self, loaded: &LoadedConfig) -> bool {
+        self.config_path == loaded.config_path
+            && *self.engine.config() == loaded.config
+            && self.extra_dicts == loaded.extra_dicts
+    }
+
+    fn is_uri_excluded(&self, uri: &Uri) -> bool {
+        let Some(matcher) = &self.exclude_matcher else {
+            return false;
+        };
+        let Some(path) = uri_to_file_path(uri) else {
+            return false;
+        };
+        let resolved = resolve_virtual_path(&path);
+        if !resolved.starts_with(matcher.path()) {
+            return false;
+        }
+        matcher
+            .matched_path_or_any_parents(&resolved, false)
+            .is_ignore()
     }
 }
 
@@ -124,13 +165,17 @@ struct ServerState {
     trust_extra_dictionaries: bool,
     supports_versioned_doc_changes: bool,
     extra_language_modes: HashMap<String, FormatMode>,
+    workspace_roots: Vec<PathBuf>,
     docs: HashMap<Uri, DocumentState>,
     pending_checks: BTreeMap<Uri, (i32, Instant)>,
     default_engine: Arc<CachedEngine>,
 }
 
 /// Runs the native synchronous LSP server over standard input/output.
-pub fn run_lsp(trust_extra_dictionaries: bool) -> Result<(), CliError> {
+///
+/// Returns `ExitCode::from(0)` after a clean `shutdown` + `exit` sequence, or
+/// `ExitCode::from(1)` if `exit` is received without a prior `shutdown` request.
+pub fn run_lsp(trust_extra_dictionaries: bool) -> Result<ExitCode, CliError> {
     let (connection, io_threads) = Connection::stdio();
 
     let (init_id, init_params_val) = connection
@@ -156,6 +201,7 @@ pub fn run_lsp(trust_extra_dictionaries: bool) -> Result<(), CliError> {
         .unwrap_or(false);
 
     let extra_language_modes = parse_extra_languages(init_params.initialization_options.as_ref());
+    let workspace_roots = collect_workspace_roots(&init_params);
 
     let capabilities = ServerCapabilities {
         position_encoding: Some(PositionEncodingKind::UTF16),
@@ -201,21 +247,26 @@ pub fn run_lsp(trust_extra_dictionaries: bool) -> Result<(), CliError> {
         trust_extra_dictionaries,
         supports_versioned_doc_changes,
         extra_language_modes,
+        workspace_roots,
         docs: HashMap::new(),
         pending_checks: BTreeMap::new(),
         default_engine: Arc::new(CachedEngine::builtin_default()?),
     };
 
-    run_event_loop(&connection, &mut state)?;
+    let clean_exit = run_event_loop(&connection, &mut state)?;
 
     drop(connection);
     io_threads
         .join()
         .map_err(|e| CliError::Lsp(format!("LSP I/O thread error: {e}")))?;
-    Ok(())
+    Ok(if clean_exit {
+        ExitCode::from(0)
+    } else {
+        ExitCode::from(1)
+    })
 }
 
-fn run_event_loop(connection: &Connection, state: &mut ServerState) -> Result<(), CliError> {
+fn run_event_loop(connection: &Connection, state: &mut ServerState) -> Result<bool, CliError> {
     loop {
         let next_pending_due = state.pending_checks.values().map(|(_, due)| *due).min();
 
@@ -225,12 +276,12 @@ fn run_event_loop(connection: &Connection, state: &mut ServerState) -> Result<()
                 match connection.receiver.recv_timeout(timeout) {
                     Ok(msg) => Some(msg),
                     Err(err) if err.is_timeout() => None,
-                    Err(_) => break,
+                    Err(_) => return Ok(true),
                 }
             }
             None => match connection.receiver.recv() {
                 Ok(msg) => Some(msg),
-                Err(_) => break,
+                Err(_) => return Ok(true),
             },
         };
 
@@ -241,13 +292,13 @@ fn run_event_loop(connection: &Connection, state: &mut ServerState) -> Result<()
                         .handle_shutdown(&req)
                         .map_err(|e| CliError::Lsp(e.to_string()))?
                     {
-                        break;
+                        return Ok(true);
                     }
                     handle_request(connection, state, req);
                 }
                 Message::Notification(notif) => {
                     if notif.method == Exit::METHOD {
-                        break;
+                        return Ok(false);
                     }
                     handle_notification(connection, state, notif);
                 }
@@ -257,8 +308,6 @@ fn run_event_loop(connection: &Connection, state: &mut ServerState) -> Result<()
 
         flush_due_checks(connection, state);
     }
-
-    Ok(())
 }
 
 fn handle_notification(connection: &Connection, state: &mut ServerState, notif: Notification) {
@@ -296,6 +345,9 @@ fn handle_notification(connection: &Connection, state: &mut ServerState, notif: 
                 if let Some(change) = params.content_changes.into_iter().last()
                     && let Some(doc) = state.docs.get_mut(&uri)
                 {
+                    if version <= doc.version {
+                        return;
+                    }
                     doc.text = change.text;
                     doc.version = version;
                     state
@@ -444,6 +496,15 @@ fn run_and_publish_diagnostics(connection: &Connection, state: &mut ServerState,
         .clone()
         .unwrap_or_else(|| Arc::clone(&state.default_engine));
 
+    if cached_engine.is_uri_excluded(uri) {
+        doc.diagnostics_version = Some(doc.version);
+        doc.last_diagnostics.clear();
+        doc.last_line_index = None;
+        let version = doc.version;
+        publish_diagnostics(connection, uri.clone(), Vec::new(), Some(version));
+        return;
+    }
+
     let options = CheckOptions {
         format: format_mode,
         flavor: cached_engine.engine.config().flavor,
@@ -545,77 +606,76 @@ fn build_code_actions(
         .cached_engine
         .as_ref()
         .unwrap_or(&state.default_engine);
+    if cached_engine.is_uri_excluded(&uri) {
+        return Vec::new();
+    }
 
     let mut actions: CodeActionResponse = Vec::new();
 
-    // 1. QuickFix actions per diagnostic intersecting `params.range`.
+    // 1. QuickFix actions resolved strictly from current server-side `doc.last_diagnostics`.
     if code_action_kind_allowed(&params.context.only, &CodeActionKind::QUICKFIX) {
-        let mut items: Vec<(Range, DiagnosticData, Option<LspDiagnostic>)> = Vec::new();
+        let honji_context_diags: Vec<&LspDiagnostic> = params
+            .context
+            .diagnostics
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("honji"))
+            .collect();
 
-        for lsp_diag in &params.context.diagnostics {
-            if lsp_diag.source.as_deref() != Some("honji") {
+        for core_diag in &doc.last_diagnostics {
+            let diag_range = byte_span_to_lsp_range(line_index, core_diag.span);
+            if !ranges_overlap(diag_range, params.range) {
                 continue;
             }
-            if let Some(data_val) = &lsp_diag.data
-                && let Ok(data) = serde_json::from_value::<DiagnosticData>(data_val.clone())
+            if !honji_context_diags.is_empty()
+                && !honji_context_diags.iter().any(|ctx_d| {
+                    ranges_overlap(diag_range, ctx_d.range)
+                        && ctx_d.code.as_ref().is_none_or(|c| {
+                            matches!(c, NumberOrString::String(id) if id == &core_diag.rule_id)
+                        })
+                })
             {
-                if data.version != doc.version || data.uri != doc.uri.as_str() {
-                    continue;
-                }
-                items.push((lsp_diag.range, data, Some(lsp_diag.clone())));
+                continue;
             }
-        }
 
-        if items.is_empty() && params.context.diagnostics.is_empty() {
-            for core_diag in &doc.last_diagnostics {
-                let diag_range = byte_span_to_lsp_range(line_index, core_diag.span);
-                if ranges_overlap(diag_range, params.range) {
-                    let data = DiagnosticData {
-                        version: doc.version,
-                        uri: doc.uri.as_str().to_owned(),
-                        rule_id: core_diag.rule_id.clone(),
-                        pattern: core_diag.pattern.clone(),
-                        suggestions: core_diag.suggestions.clone(),
-                        fix: core_diag.fix,
-                        allow_autofix: core_diag.allow_autofix,
+            let orig_diag = to_lsp_diagnostic(core_diag, line_index, &uri, doc.version);
+            let is_untrusted_extra = cached_engine.extra_rule_ids.contains(&core_diag.rule_id)
+                && !state.trust_extra_dictionaries;
+
+            if !is_untrusted_extra {
+                let is_single_safe = core_diag.fix == FixSafety::Safe
+                    && core_diag.suggestions.len() == 1
+                    && core_diag.allow_autofix;
+
+                for suggestion in &core_diag.suggestions {
+                    let title = match suggestion.gloss.as_deref().filter(|g| !g.is_empty()) {
+                        Some(gloss) => {
+                            format!("「{}」に書き戻す（語義: {}）", suggestion.text, gloss)
+                        }
+                        None => format!("「{}」に書き戻す", suggestion.text),
                     };
-                    let lsp_diag = to_lsp_diagnostic(core_diag, line_index, &uri, doc.version);
-                    items.push((diag_range, data, Some(lsp_diag)));
+                    let edit = make_workspace_edit(
+                        &doc.uri,
+                        doc.version,
+                        state.supports_versioned_doc_changes,
+                        vec![LspTextEdit::new(diag_range, suggestion.text.clone())],
+                    );
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title,
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![orig_diag.clone()]),
+                        edit: Some(edit),
+                        is_preferred: is_single_safe.then_some(true),
+                        ..CodeAction::default()
+                    }));
                 }
-            }
-        }
-
-        for (range, data, orig_diag) in items {
-            let is_single_safe =
-                data.fix == FixSafety::Safe && data.suggestions.len() == 1 && data.allow_autofix;
-
-            for suggestion in &data.suggestions {
-                let title = match suggestion.gloss.as_deref().filter(|g| !g.is_empty()) {
-                    Some(gloss) => format!("「{}」に書き戻す（語義: {}）", suggestion.text, gloss),
-                    None => format!("「{}」に書き戻す", suggestion.text),
-                };
-                let edit = make_workspace_edit(
-                    &doc.uri,
-                    doc.version,
-                    state.supports_versioned_doc_changes,
-                    vec![LspTextEdit::new(range, suggestion.text.clone())],
-                );
-                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    title,
-                    kind: Some(CodeActionKind::QUICKFIX),
-                    diagnostics: orig_diag.clone().map(|d| vec![d]),
-                    edit: Some(edit),
-                    is_preferred: is_single_safe.then_some(true),
-                    ..CodeAction::default()
-                }));
             }
 
             if format_mode == FormatMode::Markdown
                 && let Some(disable_edit) = build_disable_next_line_edit(
                     &doc.text,
                     line_index,
-                    range.start.line,
-                    &data.rule_id,
+                    diag_range.start.line,
+                    &core_diag.rule_id,
                 )
             {
                 let edit = make_workspace_edit(
@@ -625,9 +685,9 @@ fn build_code_actions(
                     vec![disable_edit],
                 );
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    title: format!("この行でルール `{}` を無効化", data.rule_id),
+                    title: format!("この行でルール `{}` を無効化", core_diag.rule_id),
                     kind: Some(CodeActionKind::QUICKFIX),
-                    diagnostics: orig_diag.map(|d| vec![d]),
+                    diagnostics: Some(vec![orig_diag]),
                     edit: Some(edit),
                     ..CodeAction::default()
                 }));
@@ -635,33 +695,47 @@ fn build_code_actions(
         }
     }
 
-    // 2. `source.fixAll.honji` applying `FixMode::SafeOnly` only.
+    // 2. `source.fixAll.honji` applying verified `FixMode::SafeOnly` edits (idempotent-checked).
     let fix_all_kind = CodeActionKind::from("source.fixAll.honji");
     if code_action_kind_allowed(&params.context.only, &fix_all_kind) {
-        let safe_edits = cached_engine.engine.compute_edits(
-            &doc.text,
-            &doc.last_diagnostics,
-            FixMode::SafeOnly,
-        );
-        if !safe_edits.is_empty() {
-            let lsp_edits: Vec<LspTextEdit> = safe_edits
-                .into_iter()
-                .map(|e| {
-                    LspTextEdit::new(byte_span_to_lsp_range(line_index, e.span), e.replacement)
-                })
-                .collect();
-            let edit = make_workspace_edit(
-                &doc.uri,
-                doc.version,
-                state.supports_versioned_doc_changes,
-                lsp_edits,
-            );
-            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                title: "honji: 安全な修正を一括適用".to_owned(),
-                kind: Some(fix_all_kind),
-                edit: Some(edit),
-                ..CodeAction::default()
-            }));
+        let options = CheckOptions {
+            format: format_mode,
+            flavor: cached_engine.engine.config().flavor,
+            exclude_ranges: Vec::new(),
+            allow_heading_autofix: cached_engine.engine.config().heading_autofix,
+        };
+        match cached_engine
+            .engine
+            .verified_edits(&doc.text, &options, FixMode::SafeOnly)
+        {
+            Ok(safe_edits) if !safe_edits.is_empty() => {
+                let lsp_edits: Vec<LspTextEdit> = safe_edits
+                    .into_iter()
+                    .map(|e| {
+                        LspTextEdit::new(byte_span_to_lsp_range(line_index, e.span), e.replacement)
+                    })
+                    .collect();
+                let edit = make_workspace_edit(
+                    &doc.uri,
+                    doc.version,
+                    state.supports_versioned_doc_changes,
+                    lsp_edits,
+                );
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: "honji: 安全な修正を一括適用".to_owned(),
+                    kind: Some(fix_all_kind),
+                    edit: Some(edit),
+                    ..CodeAction::default()
+                }));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                send_show_message(
+                    connection,
+                    MessageType::WARNING,
+                    format!("honji fixAll skipped for {}: {err}", uri.as_str()),
+                );
+            }
         }
     }
 
@@ -683,6 +757,9 @@ fn build_hover(
         .cached_engine
         .as_ref()
         .unwrap_or(&state.default_engine);
+    if cached_engine.is_uri_excluded(&uri) {
+        return None;
+    }
 
     for diag in &doc.last_diagnostics {
         let range = byte_span_to_lsp_range(line_index, diag.span);
@@ -749,6 +826,37 @@ fn format_hover_markdown(diag: &CoreDiagnostic, rule_info: Option<&RuleInfo>) ->
     out
 }
 
+fn collect_workspace_roots(init_params: &InitializeParams) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(folders) = &init_params.workspace_folders {
+        for folder in folders {
+            if let Some(p) = uri_to_file_path(&folder.uri) {
+                roots.push(canonicalize_or_lexical(&p));
+            }
+        }
+    }
+    #[allow(deprecated)]
+    if let Some(root_uri) = &init_params.root_uri
+        && let Some(p) = uri_to_file_path(root_uri)
+    {
+        let canon = canonicalize_or_lexical(&p);
+        if !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    }
+    roots.sort_by_key(|a| std::cmp::Reverse(a.as_os_str().len()));
+    roots
+}
+
+fn workspace_boundary_for<'a>(state: &'a ServerState, path: &Path) -> Option<&'a Path> {
+    let resolved = canonicalize_or_lexical(&resolve_virtual_path(path));
+    state
+        .workspace_roots
+        .iter()
+        .find(|root| resolved.starts_with(root))
+        .map(PathBuf::as_path)
+}
+
 fn resolve_engine_for_uri(
     connection: &Connection,
     state: &ServerState,
@@ -759,8 +867,9 @@ fn resolve_engine_for_uri(
         return previous.unwrap_or_else(|| Arc::clone(&state.default_engine));
     };
 
-    match load_config_for_target(
+    match load_config_with_boundary(
         &path,
+        workspace_boundary_for(state, &path),
         None,
         state.trust_extra_dictionaries,
         &ResourceLimits::default(),
@@ -808,31 +917,50 @@ fn maybe_reload_engine_on_save(connection: &Connection, state: &mut ServerState,
     };
     let prev = doc.cached_engine.clone();
 
-    let needs_reload = match &prev {
-        Some(cached) => {
-            if cached.mtimes_changed() {
-                true
-            } else {
-                // Also detect if a new `honji.toml` was created in an ancestor directory.
-                match load_config_for_target(
-                    &path,
-                    None,
-                    state.trust_extra_dictionaries,
-                    &ResourceLimits::default(),
-                ) {
-                    Ok(loaded) => loaded.config_path != cached.config_path,
-                    Err(_) => true,
+    match load_config_with_boundary(
+        &path,
+        workspace_boundary_for(state, &path),
+        None,
+        state.trust_extra_dictionaries,
+        &ResourceLimits::default(),
+    ) {
+        Ok(loaded) => {
+            if prev.as_ref().is_some_and(|c| c.matches_loaded(&loaded)) {
+                return;
+            }
+            let warnings = loaded.warnings.clone();
+            match CachedEngine::from_loaded(loaded) {
+                Ok(cached) => {
+                    if !warnings.is_empty() {
+                        send_show_message(
+                            connection,
+                            MessageType::WARNING,
+                            warnings.join("\n"),
+                        );
+                    }
+                    if let Some(doc) = state.docs.get_mut(uri) {
+                        doc.cached_engine = Some(Arc::new(cached));
+                        doc.diagnostics_version = None;
+                    }
+                }
+                Err(err) => {
+                    send_show_message(
+                        connection,
+                        MessageType::ERROR,
+                        format!(
+                            "honji failed to compile configuration for {}: {err}",
+                            path.display()
+                        ),
+                    );
                 }
             }
         }
-        None => true,
-    };
-
-    if needs_reload {
-        let new_engine = resolve_engine_for_uri(connection, state, uri, prev);
-        if let Some(doc) = state.docs.get_mut(uri) {
-            doc.cached_engine = Some(new_engine);
-            doc.diagnostics_version = None;
+        Err(err) => {
+            send_show_message(
+                connection,
+                MessageType::ERROR,
+                format!("honji configuration error for {}: {err}", path.display()),
+            );
         }
     }
 }
@@ -959,16 +1087,6 @@ fn collect_watched_paths(loaded: &LoadedConfig) -> Vec<PathBuf> {
         paths.push(base_dir.join(rel));
     }
     paths
-}
-
-fn snapshot_mtimes(paths: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
-    paths
-        .iter()
-        .map(|p| {
-            let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-            (p.clone(), mtime)
-        })
-        .collect()
 }
 
 fn parse_extra_languages(init_opts: Option<&serde_json::Value>) -> HashMap<String, FormatMode> {
@@ -1107,7 +1225,7 @@ fn ranges_overlap(a: Range, b: Range) -> bool {
 }
 
 fn position_in_range(pos: Position, range: Range) -> bool {
-    pos >= range.start && pos <= range.end
+    pos >= range.start && pos < range.end
 }
 
 #[cfg(test)]

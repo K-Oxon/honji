@@ -52,13 +52,19 @@ pub struct DiagnosticEntry {
     pub diagnostic: Diagnostic,
 }
 
+const EXCERPT_CONTEXT_CHARS: usize = 48;
+
 /// Builds `DiagnosticEntry` records for a single checked text document.
+///
+/// Line excerpts are only computed when `include_source_excerpt` is `true` (`pretty` format),
+/// and are bounded to a small window around each diagnostic span to avoid O(N * D) memory growth.
 pub fn build_diagnostic_entries(
     display_path: &str,
     sarif_uri: &str,
     text: &str,
     diagnostics: &[Diagnostic],
     verified_rule_ids: &HashSet<String>,
+    include_source_excerpt: bool,
 ) -> Vec<DiagnosticEntry> {
     if diagnostics.is_empty() {
         return Vec::new();
@@ -70,14 +76,14 @@ pub fn build_diagnostic_entries(
     for diag in diagnostics {
         let (line, column) = line_index.char_pos(diag.span.start);
         let (end_line, end_column) = line_index.char_pos(diag.span.end);
-        let source_span = line_index.line_content_span(line.saturating_sub(1));
-        let source_line = source_span.map(|s| text[s.start..s.end].to_owned());
-        let line_prefix_text = source_span
-            .map(|s| {
-                let prefix_end = diag.span.start.min(s.end).max(s.start);
-                text[s.start..prefix_end].to_owned()
-            })
-            .unwrap_or_default();
+        let (source_line, line_prefix_text) = if include_source_excerpt {
+            match line_index.line_content_span(line.saturating_sub(1)) {
+                Some(s) => build_bounded_excerpt(&text[s.start..s.end], s.start, diag.span),
+                None => (None, String::new()),
+            }
+        } else {
+            (None, String::new())
+        };
         let verified_note = if verified_rule_ids.contains(&diag.rule_id) {
             diag.note.clone()
         } else {
@@ -99,6 +105,48 @@ pub fn build_diagnostic_entries(
     }
 
     entries
+}
+
+fn build_bounded_excerpt(
+    line_str: &str,
+    line_start: usize,
+    span: honji_core::ByteSpan,
+) -> (Option<String>, String) {
+    let rel_start = span.start.saturating_sub(line_start).min(line_str.len());
+    let rel_end = span.end.saturating_sub(line_start).min(line_str.len());
+
+    let before = &line_str[..rel_start];
+    let win_start = before
+        .char_indices()
+        .rev()
+        .nth(EXCERPT_CONTEXT_CHARS.saturating_sub(1))
+        .map_or(0, |(idx, _)| idx);
+
+    let after = &line_str[rel_end..];
+    let win_end = after
+        .char_indices()
+        .nth(EXCERPT_CONTEXT_CHARS)
+        .map_or(line_str.len(), |(idx, _)| rel_end + idx);
+
+    let left_clipped = win_start > 0;
+    let right_clipped = win_end < line_str.len();
+
+    let mut excerpt = String::with_capacity((win_end - win_start) + 6);
+    if left_clipped {
+        excerpt.push_str("...");
+    }
+    excerpt.push_str(&line_str[win_start..win_end]);
+    if right_clipped {
+        excerpt.push_str("...");
+    }
+
+    let mut prefix = String::with_capacity((rel_start - win_start) + 3);
+    if left_clipped {
+        prefix.push_str("...");
+    }
+    prefix.push_str(&line_str[win_start..rel_start]);
+
+    (Some(excerpt), prefix)
 }
 
 /// Sorts diagnostic entries deterministically independent of discovery or execution order.
@@ -524,10 +572,10 @@ fn format_sarif(
         let diag = &entry.diagnostic;
         rule_map.entry(diag.rule_id.clone()).or_insert_with(|| {
             let info = rule_catalog.get(&diag.rule_id);
-            let short_text = match info {
+            let short_text = escape_sarif_message(&match info {
                 Some(r) => format!("{} -> {}", r.pattern, format_suggestions_brief(&r.suggestions)),
                 None => format!("{} -> {}", diag.pattern, format_suggestions_brief(&diag.suggestions)),
-            };
+            });
             let full_description = info
                 .and_then(|r| {
                     if r.note_status == NoteStatus::Verified {
@@ -537,7 +585,9 @@ fn format_sarif(
                     }
                 })
                 .or_else(|| entry.verified_note.clone())
-                .map(|text| SarifMessage { text });
+                .map(|text| SarifMessage {
+                    text: escape_sarif_message(&text),
+                });
 
             SarifRule {
                 id: diag.rule_id.clone(),
@@ -569,10 +619,10 @@ fn format_sarif(
             let diag = &entry.diagnostic;
             let rule_index = rule_indices[&diag.rule_id];
             let suggs = format_suggestions_brief(&diag.suggestions);
-            let msg_text = match &entry.verified_note {
+            let msg_text = escape_sarif_message(&match &entry.verified_note {
                 Some(note) if !note.is_empty() => format!("`{}` -> {suggs} ({note})", diag.pattern),
                 _ => format!("`{}` -> {suggs}", diag.pattern),
-            };
+            });
             SarifResult {
                 rule_id: diag.rule_id.clone(),
                 rule_index,
@@ -640,6 +690,26 @@ fn format_suggestions_brief(suggestions: &[Suggestion]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" / ")
+}
+
+/// Escapes newlines, control characters, `%`, and `::` in error/warning text emitted when
+/// `--format github` is active so stderr cannot inject workflow commands or split lines.
+#[must_use]
+pub fn escape_github_error(input: &str) -> String {
+    let escaped = escape_github_data(input);
+    escaped.replace("::", "%3A%3A")
+}
+
+fn escape_sarif_message(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '{' => out.push_str("{{"),
+            '}' => out.push_str("}}"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn escape_github_data(input: &str) -> String {

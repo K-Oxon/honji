@@ -14,6 +14,7 @@ use honji_core::{
 };
 
 use crate::error::CliError;
+use crate::fs_safe::atomic_write_new_or_replace;
 
 /// Supported Japanese IME export targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -69,10 +70,7 @@ pub fn run_export_ime(
     let (bytes, warnings) = render_ime_dictionary(bundle, config, extra_dicts, opts, limits)?;
 
     if let Some(path) = &opts.output {
-        std::fs::write(path, &bytes).map_err(|source| CliError::Io {
-            path: path.clone(),
-            source,
-        })?;
+        atomic_write_new_or_replace(path, &bytes)?;
     } else {
         let stdout = std::io::stdout();
         let mut handle = stdout.lock();
@@ -209,10 +207,14 @@ pub(crate) fn render_ime_dictionary(
 
     let bytes = match opts.target {
         ImeTarget::Macos => macos_plist::render(&entries).into_bytes(),
-        ImeTarget::MacosText => macos_text::render(&entries).into_bytes(),
-        ImeTarget::Google | ImeTarget::Mozc => {
-            google_ime::render(&entries, opts.no_comment_prefix, opts.suggest_only).into_bytes()
-        }
+        ImeTarget::MacosText => macos_text::render(&entries, &mut warnings).into_bytes(),
+        ImeTarget::Google | ImeTarget::Mozc => google_ime::render(
+            &entries,
+            opts.no_comment_prefix,
+            opts.suggest_only,
+            &mut warnings,
+        )
+        .into_bytes(),
         ImeTarget::Skk => skk::render(&entries, opts.encoding, &mut warnings)?,
         ImeTarget::Msime => msime::render(&entries, opts.no_comment_prefix),
     };
@@ -251,13 +253,11 @@ pub(crate) fn validate_prefix(
                     "SKK `--prefix` must not end with an ASCII lowercase letter (conflicts with okuri-ari)".to_owned(),
                 ));
             }
-            if encoding == SkkEncoding::EucJp {
-                let (_, _, had_errors) = encoding_rs::EUC_JP.encode(prefix);
-                if had_errors {
-                    return Err(CliError::ImeExport(
-                        "SKK `--prefix` contains characters not representable in EUC-JP".to_owned(),
-                    ));
-                }
+            if encoding == SkkEncoding::EucJp && !skk::euc_jp_roundtrips(prefix) {
+                return Err(CliError::ImeExport(
+                    "SKK `--prefix` contains characters not representable losslessly in EUC-JP"
+                        .to_owned(),
+                ));
             }
         }
         ImeTarget::Google | ImeTarget::Mozc => {
@@ -275,7 +275,15 @@ pub(crate) fn validate_prefix(
                 ));
             }
         }
-        ImeTarget::Macos | ImeTarget::MacosText | ImeTarget::Msime => {}
+        ImeTarget::Msime => {
+            if prefix.starts_with('!') {
+                return Err(CliError::ImeExport(
+                    "MS-IME `--prefix` must not start with `!` (conflicts with comment lines)"
+                        .to_owned(),
+                ));
+            }
+        }
+        ImeTarget::Macos | ImeTarget::MacosText => {}
     }
 
     Ok(())
@@ -338,6 +346,34 @@ pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
     let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
     out.push('…');
+    out
+}
+
+/// Truncates `s` to at most `max_bytes` UTF-8 bytes on a char boundary, appending `…` when truncated.
+#[must_use]
+pub(crate) fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    const ELLIPSIS: &str = "…";
+    if max_bytes < ELLIPSIS.len() {
+        return String::new();
+    }
+    let budget = max_bytes - ELLIPSIS.len();
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > budget {
+            break;
+        }
+        end = next;
+    }
+    let mut out = String::with_capacity(end + ELLIPSIS.len());
+    out.push_str(&s[..end]);
+    out.push_str(ELLIPSIS);
     out
 }
 

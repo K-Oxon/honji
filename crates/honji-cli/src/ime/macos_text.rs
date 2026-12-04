@@ -2,19 +2,41 @@ use honji_core::PosTag;
 
 use super::{ImeEntry, sanitize_column};
 
+const MAX_READING_CHARS: usize = 32;
+const MAX_WORD_CHARS: usize = 64;
+const MAX_LINE_CHARS: usize = 127;
+
 /// Renders entries as a macOS Japanese IM additional dictionary text file (`よみ,単語,品詞`, LF).
 #[must_use]
-pub(crate) fn render(entries: &[ImeEntry]) -> String {
+pub(crate) fn render(entries: &[ImeEntry], warnings: &mut Vec<String>) -> String {
     let mut out = String::new();
     for entry in entries {
-        let reading = escape_csv(&sanitize_column(&entry.reading));
-        let word = escape_csv(&sanitize_column(&entry.word));
+        let raw_reading = sanitize_column(&entry.reading);
+        let raw_word = sanitize_column(&entry.word);
+        if raw_reading.chars().count() > MAX_READING_CHARS {
+            warnings.push(format!(
+                "warning: skipped macOS text entry `{raw_reading}` -> `{raw_word}` (reading exceeds {MAX_READING_CHARS}-character limit)"
+            ));
+            continue;
+        }
+        if raw_word.chars().count() > MAX_WORD_CHARS {
+            warnings.push(format!(
+                "warning: skipped macOS text entry `{raw_reading}` -> `{raw_word}` (word exceeds {MAX_WORD_CHARS}-character limit)"
+            ));
+            continue;
+        }
+
+        let reading = escape_csv(&raw_reading);
+        let word = escape_csv(&raw_word);
         let pos = map_pos(entry.pos);
-        out.push_str(&reading);
-        out.push(',');
-        out.push_str(&word);
-        out.push(',');
-        out.push_str(pos);
+        let line = format!("{reading},{word},{pos}");
+        if line.chars().count() > MAX_LINE_CHARS {
+            warnings.push(format!(
+                "warning: skipped macOS text entry `{raw_reading}` -> `{raw_word}` (line exceeds {MAX_LINE_CHARS}-character limit)"
+            ));
+            continue;
+        }
+        out.push_str(&line);
         out.push('\n');
     }
     out
@@ -30,7 +52,7 @@ const fn map_pos(pos: PosTag) -> &'static str {
 }
 
 fn escape_csv(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
+    if field.contains([',', '"', '\n', '\r', ' ']) {
         let mut out = String::with_capacity(field.len() + 2);
         out.push('"');
         for ch in field.chars() {
@@ -67,7 +89,7 @@ mod tests {
                 comment: String::new(),
             },
         ];
-        let csv = render(&entries);
+        let csv = render(&entries, &mut Vec::new());
         assert_eq!(csv, "きそん,毀損,サ変名詞\nめいよきそん,名誉毀損,普通名詞\n");
     }
 }

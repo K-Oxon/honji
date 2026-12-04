@@ -11,6 +11,9 @@ pub(crate) fn render(entries: &[ImeEntry], no_comment_prefix: bool) -> Vec<u8> {
 
     for entry in entries {
         let reading = sanitize_column(&entry.reading);
+        if reading.starts_with('!') {
+            continue;
+        }
         let word = sanitize_column(&entry.word);
         let pos = map_pos(entry.pos);
         let comment = format_comment(&entry.comment, no_comment_prefix);

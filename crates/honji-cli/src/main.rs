@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use honji_core::{
@@ -19,14 +20,15 @@ use honji_core::{
 use ignore::gitignore::Gitignore;
 
 use crate::config::{
-    LoadedConfig, absolutize_path, apply_cli_overrides, build_exclude_matcher,
-    canonicalize_or_lexical, load_config_for_target, nearest_existing_dir, parse_dictionary_file,
-    read_bounded_utf8_file,
+    LoadedConfig, apply_cli_overrides, build_exclude_matcher,
+    discover_workspace_root_with_boundary, load_config_for_target, load_config_with_boundary,
+    nearest_existing_dir, parse_dictionary_file, read_bounded_utf8_file, resolve_virtual_path,
 };
 use crate::error::CliError;
 use crate::formatter::{
     CheckSummary, DiagnosticEntry, ErrorRecord, OutputFormat, build_diagnostic_entries,
-    format_diagnostics, format_pretty_to_stderr, format_unified_diff, sort_entries,
+    escape_github_error, format_diagnostics, format_pretty_to_stderr, format_unified_diff,
+    sort_entries,
 };
 use crate::fs_safe::{
     InputFormatChoice, ReadOutcome, atomic_write_checked, discover_targets, read_target_utf8,
@@ -358,10 +360,12 @@ fn main() -> ExitCode {
         Err(err) => err.exit(),
     };
 
+    let github_stderr = matches!(&cli.command, Commands::Check(a) if a.format == OutputFormat::Github);
+
     match dispatch(cli) {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err}");
+            print_stderr_error(&err, github_stderr);
             ExitCode::from(2)
         }
     }
@@ -381,10 +385,7 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
         Commands::Export(args) => match args.command {
             ExportCommands::Ime(ime_args) => run_export_ime_cmd(ime_args, &limits),
         },
-        Commands::Lsp(lsp_args) => {
-            lsp::run_lsp(lsp_args.trust_extra_dictionaries)?;
-            Ok(ExitCode::from(0))
-        }
+        Commands::Lsp(lsp_args) => lsp::run_lsp(lsp_args.trust_extra_dictionaries),
     }
 }
 
@@ -447,10 +448,35 @@ fn run_check(args: CheckArgs, limits: &ResourceLimits) -> Result<ExitCode, CliEr
         FixMode::SafeOnly
     };
     let fail_on: Severity = args.fail_on.into();
+    let github_stderr = args.format == OutputFormat::Github;
+    let include_source_excerpt = args.format == OutputFormat::Pretty;
 
     if has_stdin {
         return run_check_stdin(&args, &overrides, fix_mode, fail_on, limits);
     }
+
+    let bundle = builtin_bundle();
+    let dictionary_version = bundle.dictionary_version.clone();
+    let mut seen_warnings: HashSet<String> = HashSet::new();
+
+    // Always validate explicit `--config` upfront, even when 0 target files are discovered.
+    let mut cache = if let Some(cfg_path) = &args.config {
+        let loaded = load_config_with_boundary(
+            Path::new("."),
+            None,
+            Some(cfg_path),
+            args.trust_extra_dictionaries,
+            limits,
+        )?;
+        for w in &loaded.warnings {
+            if seen_warnings.insert(w.clone()) {
+                print_stderr_warning(w, github_stderr);
+            }
+        }
+        EngineCache::new_explicit(bundle, loaded, overrides, *limits)?
+    } else {
+        EngineCache::new(bundle, args.trust_extra_dictionaries, overrides, *limits)
+    };
 
     let inputs = if args.paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -458,157 +484,118 @@ fn run_check(args: CheckArgs, limits: &ResourceLimits) -> Result<ExitCode, CliEr
         args.paths.clone()
     };
 
-    let targets = discover_targets(&inputs, args.input_format.into(), args.no_ignore)?;
-    let bundle = builtin_bundle();
-    let dictionary_version = bundle.dictionary_version.clone();
-
-    let mut cache = EngineCache::new(
-        bundle,
-        args.config.clone(),
-        args.trust_extra_dictionaries,
-        overrides,
-        *limits,
-    );
+    let discovery = discover_targets(&inputs, args.input_format.into(), args.no_ignore);
+    let targets = discovery.targets;
 
     let mut all_entries: Vec<DiagnosticEntry> = Vec::new();
     let mut all_errors: Vec<ErrorRecord> = Vec::new();
     let mut rule_catalog: HashMap<String, RuleInfo> = HashMap::new();
     let mut summary = CheckSummary::default();
     let mut diff_chunks: Vec<String> = Vec::new();
-    let mut seen_warnings: HashSet<String> = HashSet::new();
+
+    for failure in &discovery.failures {
+        record_file_error(
+            &mut all_errors,
+            &mut summary,
+            Some(&failure.display_path),
+            &failure.error,
+            github_stderr,
+        );
+    }
 
     let total_targets = targets.len();
+    let skip_loop_for_discovery_failure = args.fix && !discovery.failures.is_empty();
+    if skip_loop_for_discovery_failure {
+        report_partial_fix_failure(0, summary.errors_count, total_targets);
+    }
 
-    for (idx, target) in targets.iter().enumerate() {
-        let ctx = match cache.get_or_load(&target.path, &mut seen_warnings) {
-            Ok(ctx) => ctx,
-            Err(err) => {
-                record_file_error(
-                    &mut all_errors,
-                    &mut summary,
-                    Some(&target.display_path),
-                    &err,
-                );
-                if args.fix {
-                    let unprocessed = total_targets.saturating_sub(idx + 1);
-                    report_partial_fix_failure(
-                        summary.files_modified,
-                        summary.errors_count,
-                        unprocessed,
-                    );
-                    break;
-                }
-                continue;
-            }
-        };
-
-        if ctx.is_excluded(&target.canonical_key) {
-            continue;
-        }
-
-        let outcome = match read_target_utf8(target, limits) {
-            Ok(o) => o,
-            Err(err) => {
-                record_file_error(
-                    &mut all_errors,
-                    &mut summary,
-                    Some(&target.display_path),
-                    &err,
-                );
-                if args.fix {
-                    let unprocessed = total_targets.saturating_sub(idx + 1);
-                    report_partial_fix_failure(
-                        summary.files_modified,
-                        summary.errors_count,
-                        unprocessed,
-                    );
-                    break;
-                }
-                continue;
-            }
-        };
-
-        let (text, snapshot) = match outcome {
-            ReadOutcome::SkipBinary => continue,
-            ReadOutcome::Text { text, snapshot } => (text, snapshot),
-        };
-
-        summary.files_scanned += 1;
-        for (k, v) in &ctx.rule_catalog {
-            rule_catalog.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-
-        let check_opts = CheckOptions {
-            format: target.format,
-            flavor: ctx.config.flavor,
-            exclude_ranges: Vec::new(),
-            allow_heading_autofix: ctx.config.heading_autofix,
-        };
-
-        let sarif_uri = workspace_relative_uri(&target.path, &ctx.workspace_root, &target.display_path);
-
-        if args.fix {
-            if let Err(err) =
-                verify_writable_target(&target.path, &ctx.workspace_root, Some(&snapshot))
-            {
-                record_file_error(
-                    &mut all_errors,
-                    &mut summary,
-                    Some(&target.display_path),
-                    &err,
-                );
-                let unprocessed = total_targets.saturating_sub(idx + 1);
-                report_partial_fix_failure(
-                    summary.files_modified,
-                    summary.errors_count,
-                    unprocessed,
-                );
-                break;
-            }
-
-            match ctx.engine.fix(&text, &check_opts, fix_mode) {
-                Ok(fix_res) => {
-                    if fix_res.edits_applied > 0 {
-                        if let Err(err) = atomic_write_checked(
-                            &target.path,
-                            &ctx.workspace_root,
-                            &snapshot,
-                            fix_res.text.as_bytes(),
-                        ) {
-                            record_file_error(
-                                &mut all_errors,
-                                &mut summary,
-                                Some(&target.display_path),
-                                &err,
-                            );
-                            let unprocessed = total_targets.saturating_sub(idx + 1);
-                            report_partial_fix_failure(
-                                summary.files_modified,
-                                summary.errors_count,
-                                unprocessed,
-                            );
-                            break;
-                        }
-                        summary.files_modified += 1;
-                        summary.fixes_applied += fix_res.edits_applied;
-                    }
-
-                    let entries = build_diagnostic_entries(
-                        &target.display_path,
-                        &sarif_uri,
-                        &fix_res.text,
-                        &fix_res.remaining_diagnostics,
-                        &ctx.verified_rule_ids,
-                    );
-                    all_entries.extend(entries);
-                }
+    if !skip_loop_for_discovery_failure {
+        for (idx, target) in targets.iter().enumerate() {
+            let ctx = match cache.get_or_load(
+                &target.path,
+                target.search_root.as_deref(),
+                &mut seen_warnings,
+                github_stderr,
+            ) {
+                Ok(ctx) => ctx,
                 Err(err) => {
-                    let cli_err = CliError::Core(err);
                     record_file_error(
                         &mut all_errors,
                         &mut summary,
                         Some(&target.display_path),
-                        &cli_err,
+                        &err,
+                        github_stderr,
+                    );
+                    if args.fix {
+                        let unprocessed = total_targets.saturating_sub(idx + 1);
+                        report_partial_fix_failure(
+                            summary.files_modified,
+                            summary.errors_count,
+                            unprocessed,
+                        );
+                        break;
+                    }
+                    continue;
+                }
+            };
+
+            if ctx.is_excluded(&target.canonical_key) {
+                continue;
+            }
+
+            let outcome = match read_target_utf8(target, limits) {
+                Ok(o) => o,
+                Err(err) => {
+                    record_file_error(
+                        &mut all_errors,
+                        &mut summary,
+                        Some(&target.display_path),
+                        &err,
+                        github_stderr,
+                    );
+                    if args.fix {
+                        let unprocessed = total_targets.saturating_sub(idx + 1);
+                        report_partial_fix_failure(
+                            summary.files_modified,
+                            summary.errors_count,
+                            unprocessed,
+                        );
+                        break;
+                    }
+                    continue;
+                }
+            };
+
+            let (text, snapshot) = match outcome {
+                ReadOutcome::SkipBinary => continue,
+                ReadOutcome::Text { text, snapshot } => (text, snapshot),
+            };
+
+            summary.files_scanned += 1;
+            for (k, v) in &ctx.rule_catalog {
+                rule_catalog.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+
+            let check_opts = CheckOptions {
+                format: target.format,
+                flavor: ctx.config.flavor,
+                exclude_ranges: Vec::new(),
+                allow_heading_autofix: ctx.config.heading_autofix,
+            };
+
+            let sarif_uri =
+                workspace_relative_uri(&target.path, &ctx.workspace_root, &target.display_path);
+
+            if args.fix {
+                if let Err(err) =
+                    verify_writable_target(&target.path, &ctx.workspace_root, Some(&snapshot))
+                {
+                    record_file_error(
+                        &mut all_errors,
+                        &mut summary,
+                        Some(&target.display_path),
+                        &err,
+                        github_stderr,
                     );
                     let unprocessed = total_targets.saturating_sub(idx + 1);
                     report_partial_fix_failure(
@@ -618,48 +605,108 @@ fn run_check(args: CheckArgs, limits: &ResourceLimits) -> Result<ExitCode, CliEr
                     );
                     break;
                 }
-            }
-        } else if args.diff {
-            match ctx.engine.fix(&text, &check_opts, fix_mode) {
-                Ok(fix_res) => {
-                    if fix_res.edits_applied > 0 && fix_res.text != text {
-                        diff_chunks.push(format_unified_diff(
+
+                match ctx.engine.fix(&text, &check_opts, fix_mode) {
+                    Ok(fix_res) => {
+                        if fix_res.edits_applied > 0 {
+                            if let Err(err) = atomic_write_checked(
+                                &target.path,
+                                &ctx.workspace_root,
+                                &snapshot,
+                                fix_res.text.as_bytes(),
+                            ) {
+                                record_file_error(
+                                    &mut all_errors,
+                                    &mut summary,
+                                    Some(&target.display_path),
+                                    &err,
+                                    github_stderr,
+                                );
+                                let unprocessed = total_targets.saturating_sub(idx + 1);
+                                report_partial_fix_failure(
+                                    summary.files_modified,
+                                    summary.errors_count,
+                                    unprocessed,
+                                );
+                                break;
+                            }
+                            summary.files_modified += 1;
+                            summary.fixes_applied += fix_res.edits_applied;
+                        }
+
+                        let entries = build_diagnostic_entries(
+                            &target.display_path,
+                            &sarif_uri,
+                            &fix_res.text,
+                            &fix_res.remaining_diagnostics,
+                            &ctx.verified_rule_ids,
+                            include_source_excerpt,
+                        );
+                        all_entries.extend(entries);
+                    }
+                    Err(err) => {
+                        let cli_err = CliError::Core(err);
+                        record_file_error(
+                            &mut all_errors,
+                            &mut summary,
+                            Some(&target.display_path),
+                            &cli_err,
+                            github_stderr,
+                        );
+                        let unprocessed = total_targets.saturating_sub(idx + 1);
+                        report_partial_fix_failure(
+                            summary.files_modified,
+                            summary.errors_count,
+                            unprocessed,
+                        );
+                        break;
+                    }
+                }
+            } else if args.diff {
+                match ctx.engine.fix(&text, &check_opts, fix_mode) {
+                    Ok(fix_res) => {
+                        if fix_res.edits_applied > 0 && fix_res.text != text {
+                            diff_chunks.push(format_unified_diff(
+                                &sarif_uri,
+                                &text,
+                                &fix_res.text,
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        let cli_err = CliError::Core(err);
+                        record_file_error(
+                            &mut all_errors,
+                            &mut summary,
+                            Some(&target.display_path),
+                            &cli_err,
+                            github_stderr,
+                        );
+                    }
+                }
+            } else {
+                match ctx.engine.check(&text, &check_opts) {
+                    Ok(diags) => {
+                        let entries = build_diagnostic_entries(
+                            &target.display_path,
                             &sarif_uri,
                             &text,
-                            &fix_res.text,
-                        ));
+                            &diags,
+                            &ctx.verified_rule_ids,
+                            include_source_excerpt,
+                        );
+                        all_entries.extend(entries);
                     }
-                }
-                Err(err) => {
-                    let cli_err = CliError::Core(err);
-                    record_file_error(
-                        &mut all_errors,
-                        &mut summary,
-                        Some(&target.display_path),
-                        &cli_err,
-                    );
-                }
-            }
-        } else {
-            match ctx.engine.check(&text, &check_opts) {
-                Ok(diags) => {
-                    let entries = build_diagnostic_entries(
-                        &target.display_path,
-                        &sarif_uri,
-                        &text,
-                        &diags,
-                        &ctx.verified_rule_ids,
-                    );
-                    all_entries.extend(entries);
-                }
-                Err(err) => {
-                    let cli_err = CliError::Core(err);
-                    record_file_error(
-                        &mut all_errors,
-                        &mut summary,
-                        Some(&target.display_path),
-                        &cli_err,
-                    );
+                    Err(err) => {
+                        let cli_err = CliError::Core(err);
+                        record_file_error(
+                            &mut all_errors,
+                            &mut summary,
+                            Some(&target.display_path),
+                            &cli_err,
+                            github_stderr,
+                        );
+                    }
                 }
             }
         }
@@ -680,6 +727,10 @@ fn run_check(args: CheckArgs, limits: &ResourceLimits) -> Result<ExitCode, CliEr
                     source,
                 })?;
             }
+            stdout.flush().map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
             return Ok(ExitCode::from(1));
         }
         return Ok(ExitCode::from(0));
@@ -707,6 +758,10 @@ fn run_check(args: CheckArgs, limits: &ResourceLimits) -> Result<ExitCode, CliEr
                 path: PathBuf::from("<stdout>"),
                 source,
             })?;
+        stdout.flush().map_err(|source| CliError::Io {
+            path: PathBuf::from("<stdout>"),
+            source,
+        })?;
     }
 
     if summary.errors_count > 0 {
@@ -750,16 +805,29 @@ fn run_check_stdin(
         .stdin_filename
         .as_deref()
         .unwrap_or_else(|| Path::new("."));
-    let mut loaded = load_config_for_target(
+    let cwd_boundary = std::env::current_dir().ok();
+    let mut loaded = load_config_with_boundary(
         target_for_cfg,
+        cwd_boundary.as_deref(),
         args.config.as_deref(),
         args.trust_extra_dictionaries,
         limits,
     )?;
+    let github_stderr = args.format == OutputFormat::Github;
+    let include_source_excerpt = args.format == OutputFormat::Pretty;
+
     for w in &loaded.warnings {
-        eprintln!("warning: {w}");
+        print_stderr_warning(w, github_stderr);
     }
     overrides.apply(&mut loaded.config);
+
+    let config_base_dir = loaded
+        .config_path
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| loaded.workspace_root.clone());
+    let exclude_matcher = build_exclude_matcher(&config_base_dir, &loaded.config.exclude_paths)?;
 
     let bundle = builtin_bundle();
     let dictionary_version = bundle.dictionary_version.clone();
@@ -771,6 +839,58 @@ fn run_check_stdin(
     )?;
 
     let (verified_rule_ids, rule_catalog) = build_rule_maps(&engine);
+    let stdin_excluded = args.stdin_filename.as_deref().is_some_and(|p| {
+        let resolved = resolve_virtual_path(p);
+        exclude_matcher.as_ref().is_some_and(|m| {
+            resolved.starts_with(m.path())
+                && m.matched_path_or_any_parents(&resolved, false).is_ignore()
+        })
+    });
+
+    if stdin_excluded {
+        if args.fix {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(text.as_bytes())
+                .map_err(|source| CliError::Io {
+                    path: PathBuf::from("<stdout>"),
+                    source,
+                })?;
+            stdout.flush().map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
+            return Ok(ExitCode::from(0));
+        }
+        if args.diff {
+            return Ok(ExitCode::from(0));
+        }
+        let summary = CheckSummary::default();
+        let rendered = format_diagnostics(
+            args.format,
+            &[],
+            &[],
+            &summary,
+            &dictionary_version,
+            &rule_catalog,
+            false,
+        )?;
+        if !rendered.is_empty() {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(rendered.as_bytes())
+                .map_err(|source| CliError::Io {
+                    path: PathBuf::from("<stdout>"),
+                    source,
+                })?;
+            stdout.flush().map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
+        }
+        return Ok(ExitCode::from(0));
+    }
+
     let input_format = resolve_stdin_format(args.input_format.into(), args.stdin_filename.as_deref());
     let display_path = args
         .stdin_filename
@@ -800,6 +920,10 @@ fn run_check_stdin(
                     path: PathBuf::from("<stdout>"),
                     source,
                 })?;
+            stdout.flush().map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
         }
 
         let mut entries = build_diagnostic_entries(
@@ -808,6 +932,7 @@ fn run_check_stdin(
             &fix_res.text,
             &fix_res.remaining_diagnostics,
             &verified_rule_ids,
+            include_source_excerpt,
         );
         sort_entries(&mut entries);
         let summary = CheckSummary {
@@ -818,7 +943,18 @@ fn run_check_stdin(
             errors_count: 0,
         };
         if !entries.is_empty() {
-            let stderr_text = format_pretty_to_stderr(&entries, &summary);
+            let stderr_text = match args.format {
+                OutputFormat::Efm => format_diagnostics(
+                    OutputFormat::Efm,
+                    &entries,
+                    &[],
+                    &summary,
+                    &dictionary_version,
+                    &rule_catalog,
+                    true,
+                )?,
+                _ => format_pretty_to_stderr(&entries, &summary),
+            };
             eprint!("{stderr_text}");
         }
         let has_failing = entries.iter().any(|e| e.diagnostic.severity >= fail_on);
@@ -836,6 +972,10 @@ fn run_check_stdin(
                     path: PathBuf::from("<stdout>"),
                     source,
                 })?;
+            stdout.flush().map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })?;
             return Ok(ExitCode::from(1));
         }
         return Ok(ExitCode::from(0));
@@ -848,6 +988,7 @@ fn run_check_stdin(
         &text,
         &diags,
         &verified_rule_ids,
+        include_source_excerpt,
     );
     sort_entries(&mut entries);
     let summary = CheckSummary {
@@ -875,6 +1016,10 @@ fn run_check_stdin(
                 path: PathBuf::from("<stdout>"),
                 source,
             })?;
+        stdout.flush().map_err(|source| CliError::Io {
+            path: PathBuf::from("<stdout>"),
+            source,
+        })?;
     }
 
     let has_failing = entries.iter().any(|e| e.diagnostic.severity >= fail_on);
@@ -1277,7 +1422,7 @@ impl CliOverrides {
 struct CachedContext {
     config: Config,
     workspace_root: PathBuf,
-    engine: CompiledEngine,
+    engine: Arc<CompiledEngine>,
     exclude_matcher: Option<Gitignore>,
     verified_rule_ids: HashSet<String>,
     rule_catalog: HashMap<String, RuleInfo>,
@@ -1297,27 +1442,35 @@ impl CachedContext {
     }
 }
 
+struct ExplicitBundle {
+    config: Config,
+    config_path: Option<PathBuf>,
+    engine: Arc<CompiledEngine>,
+    exclude_matcher: Option<Gitignore>,
+    verified_rule_ids: HashSet<String>,
+    rule_catalog: HashMap<String, RuleInfo>,
+}
+
 struct EngineCache {
     bundle: BuiltinBundle,
-    explicit_config: Option<PathBuf>,
+    explicit: Option<ExplicitBundle>,
     trust_extra_dictionaries: bool,
     overrides: CliOverrides,
     limits: ResourceLimits,
-    loaded_by_dir: HashMap<PathBuf, LoadedConfig>,
+    loaded_by_dir: HashMap<(PathBuf, Option<PathBuf>), LoadedConfig>,
     contexts: HashMap<(Option<PathBuf>, PathBuf), CachedContext>,
 }
 
 impl EngineCache {
     fn new(
         bundle: BuiltinBundle,
-        explicit_config: Option<PathBuf>,
         trust_extra_dictionaries: bool,
         overrides: CliOverrides,
         limits: ResourceLimits,
     ) -> Self {
         Self {
             bundle,
-            explicit_config,
+            explicit: None,
             trust_extra_dictionaries,
             overrides,
             limits,
@@ -1326,27 +1479,89 @@ impl EngineCache {
         }
     }
 
+    fn new_explicit(
+        bundle: BuiltinBundle,
+        loaded: LoadedConfig,
+        overrides: CliOverrides,
+        limits: ResourceLimits,
+    ) -> Result<Self, CliError> {
+        let mut config = loaded.config;
+        overrides.apply(&mut config);
+        let config_base_dir = loaded
+            .config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| loaded.workspace_root.clone());
+        let exclude_matcher = build_exclude_matcher(&config_base_dir, &config.exclude_paths)?;
+        let engine = Arc::new(CompiledEngine::from_bundle(
+            bundle.clone(),
+            config.clone(),
+            &loaded.extra_dicts,
+            limits,
+        )?);
+        let (verified_rule_ids, rule_catalog) = build_rule_maps(&engine);
+
+        Ok(Self {
+            bundle,
+            explicit: Some(ExplicitBundle {
+                config,
+                config_path: loaded.config_path,
+                engine,
+                exclude_matcher,
+                verified_rule_ids,
+                rule_catalog,
+            }),
+            trust_extra_dictionaries: false,
+            overrides,
+            limits,
+            loaded_by_dir: HashMap::new(),
+            contexts: HashMap::new(),
+        })
+    }
+
     fn get_or_load(
         &mut self,
         target_path: &Path,
+        search_root: Option<&Path>,
         seen_warnings: &mut HashSet<String>,
+        github_stderr: bool,
     ) -> Result<&CachedContext, CliError> {
-        let dir_key = if self.explicit_config.is_some() {
-            PathBuf::from("<explicit>")
-        } else {
-            canonicalize_or_lexical(&nearest_existing_dir(&absolutize_path(target_path)))
-        };
+        if let Some(exp) = &self.explicit {
+            let workspace_root = discover_workspace_root_with_boundary(target_path, search_root);
+            let ctx_key = (exp.config_path.clone(), workspace_root.clone());
+            if !self.contexts.contains_key(&ctx_key) {
+                self.contexts.insert(
+                    ctx_key.clone(),
+                    CachedContext {
+                        config: exp.config.clone(),
+                        workspace_root,
+                        engine: Arc::clone(&exp.engine),
+                        exclude_matcher: exp.exclude_matcher.clone(),
+                        verified_rule_ids: exp.verified_rule_ids.clone(),
+                        rule_catalog: exp.rule_catalog.clone(),
+                    },
+                );
+            }
+            return Ok(&self.contexts[&ctx_key]);
+        }
+
+        let dir_key = (
+            nearest_existing_dir(target_path),
+            search_root.map(Path::to_path_buf),
+        );
 
         if !self.loaded_by_dir.contains_key(&dir_key) {
-            let loaded = load_config_for_target(
+            let loaded = load_config_with_boundary(
                 target_path,
-                self.explicit_config.as_deref(),
+                search_root,
+                None,
                 self.trust_extra_dictionaries,
                 &self.limits,
             )?;
             for w in &loaded.warnings {
                 if seen_warnings.insert(w.clone()) {
-                    eprintln!("warning: {w}");
+                    print_stderr_warning(w, github_stderr);
                 }
             }
             self.loaded_by_dir.insert(dir_key.clone(), loaded);
@@ -1367,12 +1582,12 @@ impl EngineCache {
                 .unwrap_or_else(|| loaded.workspace_root.clone());
             let exclude_matcher = build_exclude_matcher(&config_base_dir, &config.exclude_paths)?;
 
-            let engine = CompiledEngine::from_bundle(
+            let engine = Arc::new(CompiledEngine::from_bundle(
                 self.bundle.clone(),
                 config.clone(),
                 &loaded.extra_dicts,
                 self.limits,
-            )?;
+            )?);
             let (verified_rule_ids, rule_catalog) = build_rule_maps(&engine);
 
             self.contexts.insert(
@@ -1404,13 +1619,31 @@ fn build_rule_maps(engine: &CompiledEngine) -> (HashSet<String>, HashMap<String,
     (verified, catalog)
 }
 
+fn print_stderr_error(err: &CliError, github_stderr: bool) {
+    let msg = err.to_string();
+    if github_stderr {
+        eprintln!("error: {}", escape_github_error(&msg));
+    } else {
+        eprintln!("error: {msg}");
+    }
+}
+
+fn print_stderr_warning(warning: &str, github_stderr: bool) {
+    if github_stderr {
+        eprintln!("warning: {}", escape_github_error(warning));
+    } else {
+        eprintln!("warning: {warning}");
+    }
+}
+
 fn record_file_error(
     errors: &mut Vec<ErrorRecord>,
     summary: &mut CheckSummary,
     path: Option<&str>,
     err: &CliError,
+    github_stderr: bool,
 ) {
-    eprintln!("error: {err}");
+    print_stderr_error(err, github_stderr);
     summary.errors_count += 1;
     errors.push(ErrorRecord {
         path: path.map(ToOwned::to_owned),

@@ -36,19 +36,23 @@ pub(crate) fn render(
             continue;
         }
 
-        if encoding == SkkEncoding::EucJp {
-            let (_, _, r_err) = EUC_JP.encode(&reading);
-            let (_, _, w_err) = EUC_JP.encode(&word);
-            if r_err || w_err {
-                warnings.push(format!(
-                    "warning: skipped SKK entry `{} / {word}` (not representable in EUC-JP; consider `--glyph-profile x0208` or `--encoding utf-8`)",
-                    reading
-                ));
-                continue;
-            }
+        if encoding == SkkEncoding::EucJp && (!euc_jp_roundtrips(&reading) || !euc_jp_roundtrips(&word))
+        {
+            warnings.push(format!(
+                "warning: skipped SKK entry `{} / {word}` (not losslessly representable in EUC-JP; consider `--glyph-profile x0208` or `--encoding utf-8`)",
+                reading
+            ));
+            continue;
         }
 
         let candidate = escape_skk_candidate(&word);
+        if decode_skk_literal(&candidate).as_deref() != Some(word.as_str()) {
+            warnings.push(format!(
+                "warning: skipped SKK entry `{} / {word}` (candidate failed SKK literal roundtrip check)",
+                reading
+            ));
+            continue;
+        }
         let annotation = format_skk_annotation(&entry.comment, encoding);
         by_reading
             .entry(reading)
@@ -79,14 +83,14 @@ pub(crate) fn render(
         let (key_bytes, line_bytes) = match encoding {
             SkkEncoding::Utf8 => (reading.into_bytes(), line.into_bytes()),
             SkkEncoding::EucJp => {
-                let (k, _, k_err) = EUC_JP.encode(&reading);
-                let (l, _, l_err) = EUC_JP.encode(&line);
-                if k_err || l_err {
+                if !euc_jp_roundtrips(&reading) || !euc_jp_roundtrips(&line) {
                     return Err(CliError::ImeExport(
                         "unexpected unrepresentable character during SKK EUC-JP encoding"
                             .to_owned(),
                     ));
                 }
+                let (k, _, _) = EUC_JP.encode(&reading);
+                let (l, _, _) = EUC_JP.encode(&line);
                 (k.into_owned(), l.into_owned())
             }
         };
@@ -102,10 +106,24 @@ pub(crate) fn render(
     Ok(out)
 }
 
-/// Escapes `/`, `;`, `"`, and `\` using ddskk's `(concat "...")` octal form.
+/// Returns `true` iff `s` encodes to EUC-JP without replacement errors and decodes back
+/// to the exact original UTF-8 string (rejecting lossy mappings such as `U+00A5` -> `0x5C`).
+#[must_use]
+pub(crate) fn euc_jp_roundtrips(s: &str) -> bool {
+    let (encoded, _, enc_err) = EUC_JP.encode(s);
+    if enc_err {
+        return false;
+    }
+    let (decoded, _, dec_err) = EUC_JP.decode(&encoded);
+    !dec_err && decoded == s
+}
+
+/// Escapes `/`, `;`, `"`, `\`, and leading `(` using ddskk's `(concat "...")` literal form.
 #[must_use]
 pub(crate) fn escape_skk_candidate(word: &str) -> String {
-    if !word.chars().any(|c| matches!(c, '/' | ';' | '"' | '\\')) {
+    let needs_concat =
+        word.starts_with('(') || word.chars().any(|c| matches!(c, '/' | ';' | '"' | '\\'));
+    if !needs_concat {
         return word.to_owned();
     }
 
@@ -123,6 +141,46 @@ pub(crate) fn escape_skk_candidate(word: &str) -> String {
     out
 }
 
+/// Decodes a rendered SKK candidate or annotation literal back to plain text for verification.
+#[must_use]
+pub(crate) fn decode_skk_literal(encoded: &str) -> Option<String> {
+    if let Some(inner) = encoded
+        .strip_prefix("(concat \"")
+        .and_then(|s| s.strip_suffix("\")"))
+    {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch != '\\' {
+                out.push(ch);
+                continue;
+            }
+            match chars.next()? {
+                '\\' => out.push('\\'),
+                '"' => out.push('"'),
+                d1 @ '0'..='7' => {
+                    let d2 = chars.next()?;
+                    let d3 = chars.next()?;
+                    if !('0'..='7').contains(&d2) || !('0'..='7').contains(&d3) {
+                        return None;
+                    }
+                    let val = ((d1 as u32 - '0' as u32) << 6)
+                        | ((d2 as u32 - '0' as u32) << 3)
+                        | (d3 as u32 - '0' as u32);
+                    out.push(char::from_u32(val)?);
+                }
+                _ => return None,
+            }
+        }
+        return Some(out);
+    }
+
+    if encoded.starts_with('(') || encoded.chars().any(|c| matches!(c, '/' | ';' | '"' | '\\')) {
+        return None;
+    }
+    Some(encoded.to_owned())
+}
+
 fn format_skk_annotation(raw: &str, encoding: SkkEncoding) -> String {
     let clean = sanitize_comment(raw);
     if clean.is_empty() {
@@ -137,13 +195,12 @@ fn format_skk_annotation(raw: &str, encoding: SkkEncoding) -> String {
         })
         .collect();
     let truncated = truncate_chars(&replaced, MAX_ANNOTATION_CHARS);
-    if encoding == SkkEncoding::EucJp {
+    let encoded_safe = if encoding == SkkEncoding::EucJp {
         let mut buf = [0u8; 4];
         let mut filtered = String::with_capacity(truncated.len());
         for ch in truncated.chars() {
             let s = ch.encode_utf8(&mut buf);
-            let (_, _, err) = EUC_JP.encode(s);
-            if err {
+            if !euc_jp_roundtrips(s) {
                 filtered.push('?');
             } else {
                 filtered.push(ch);
@@ -152,6 +209,14 @@ fn format_skk_annotation(raw: &str, encoding: SkkEncoding) -> String {
         filtered
     } else {
         truncated
+    };
+
+    if encoded_safe.starts_with('(')
+        || encoded_safe.chars().any(|c| matches!(c, '"' | '\\'))
+    {
+        escape_skk_candidate(&encoded_safe)
+    } else {
+        encoded_safe
     }
 }
 

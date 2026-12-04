@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 use honji_core::{
@@ -10,6 +10,7 @@ use honji_core::{
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::error::CliError;
+use crate::fs_safe::open_verified_regular_file;
 
 /// Resolved configuration, extra dictionaries, provenance, and warnings for a target.
 #[derive(Debug, Clone)]
@@ -25,17 +26,34 @@ pub struct LoadedConfig {
 ///
 /// Inside a Git repository (including worktrees where `.git` is a file), returns
 /// the canonical worktree root directory. Outside Git, returns the canonical
+/// `explicit_root` when provided and containing `start`, or otherwise the canonical
 /// starting directory (or nearest existing ancestor directory for file/virtual paths).
 #[must_use]
 pub fn discover_workspace_root(start: &Path) -> PathBuf {
-    let abs = absolutize_path(start);
-    let search_dir = nearest_existing_dir(&abs);
-    let canon_dir = canonicalize_or_lexical(&search_dir);
+    discover_workspace_root_with_boundary(start, None)
+}
+
+/// Discovers the workspace boundary for `start`, honoring an explicit discovery root
+/// (`explicit_root`) outside Git repositories.
+#[must_use]
+pub fn discover_workspace_root_with_boundary(
+    start: &Path,
+    explicit_root: Option<&Path>,
+) -> PathBuf {
+    let resolved = resolve_virtual_path(start);
+    let canon_dir = nearest_existing_dir_resolved(&resolved);
 
     for ancestor in canon_dir.ancestors() {
         let git_marker = ancestor.join(".git");
         if fs::symlink_metadata(&git_marker).is_ok() {
             return ancestor.to_path_buf();
+        }
+    }
+
+    if let Some(root) = explicit_root {
+        let canon_root = canonicalize_or_lexical(&absolutize_os_path(root));
+        if canon_dir.starts_with(&canon_root) {
+            return canon_root;
         }
     }
 
@@ -50,17 +68,35 @@ pub fn load_config_for_target(
     trust_extra_dictionaries: bool,
     limits: &ResourceLimits,
 ) -> Result<LoadedConfig, CliError> {
-    let workspace_root = discover_workspace_root(target_path);
+    load_config_with_boundary(
+        target_path,
+        None,
+        explicit_config,
+        trust_extra_dictionaries,
+        limits,
+    )
+}
+
+/// Loads and validates configuration for `target_path` using `explicit_root` (when given)
+/// as the non-Git workspace boundary.
+pub fn load_config_with_boundary(
+    target_path: &Path,
+    explicit_root: Option<&Path>,
+    explicit_config: Option<&Path>,
+    trust_extra_dictionaries: bool,
+    limits: &ResourceLimits,
+) -> Result<LoadedConfig, CliError> {
+    let workspace_root = discover_workspace_root_with_boundary(target_path, explicit_root);
 
     let (config_path, mut config, is_auto_discovered) = match explicit_config {
         Some(path) => {
-            let abs = absolutize_path(path);
-            let meta = fs::symlink_metadata(&abs).map_err(|source| CliError::Io {
+            let os_path = absolutize_os_path(path);
+            let meta = fs::symlink_metadata(&os_path).map_err(|source| CliError::Io {
                 path: path.to_path_buf(),
                 source,
             })?;
-            if meta.file_type().is_symlink() {
-                let target_meta = fs::metadata(&abs).map_err(|source| CliError::Io {
+            let (verify_meta, canon_path) = if meta.file_type().is_symlink() {
+                let target_meta = fs::metadata(&os_path).map_err(|source| CliError::Io {
                     path: path.to_path_buf(),
                     source,
                 })?;
@@ -70,20 +106,37 @@ pub fn load_config_for_target(
                         message: "configuration path must point to a regular file".to_owned(),
                     });
                 }
+                let canon = fs::canonicalize(&os_path).map_err(|source| CliError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+                (target_meta, canon)
             } else if !meta.file_type().is_file() {
                 return Err(CliError::Config {
                     path: path.to_path_buf(),
                     message: "configuration path must be a regular file".to_owned(),
                 });
-            }
-            let raw = read_bounded_utf8_file(&abs, limits.max_dictionary_bytes, "max_dictionary_bytes")?;
-            let cfg = parse_config_str(&abs, &raw)?;
-            (Some(canonicalize_or_lexical(&abs)), cfg, false)
+            } else {
+                let canon = fs::canonicalize(&os_path).map_err(|source| CliError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+                (meta, canon)
+            };
+            let file = open_verified_regular_file(&canon_path, &verify_meta)?;
+            let raw = read_bounded_utf8_from_file(
+                file,
+                &canon_path,
+                limits.max_dictionary_bytes,
+                "max_dictionary_bytes",
+            )?;
+            let cfg = parse_config_str(&canon_path, &raw)?;
+            (Some(canon_path), cfg, false)
         }
         None => {
-            let abs_target = absolutize_path(target_path);
-            let start_dir = canonicalize_or_lexical(&nearest_existing_dir(&abs_target));
-            let mut found: Option<PathBuf> = None;
+            let resolved_target = resolve_virtual_path(target_path);
+            let start_dir = nearest_existing_dir_resolved(&resolved_target);
+            let mut found: Option<(PathBuf, File)> = None;
 
             if start_dir.starts_with(&workspace_root) {
                 for dir in start_dir.ancestors() {
@@ -99,7 +152,8 @@ pub fn load_config_for_target(
                                     candidate.display()
                                 )));
                             }
-                            found = Some(candidate);
+                            let file = open_verified_regular_file(&candidate, &meta)?;
+                            found = Some((candidate, file));
                             break;
                         }
                         Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -117,8 +171,9 @@ pub fn load_config_for_target(
             }
 
             match found {
-                Some(cfg_path) => {
-                    let raw = read_bounded_utf8_file(
+                Some((cfg_path, file)) => {
+                    let raw = read_bounded_utf8_from_file(
+                        file,
                         &cfg_path,
                         limits.max_dictionary_bytes,
                         "max_dictionary_bytes",
@@ -152,13 +207,14 @@ pub fn load_config_for_target(
     let mut total_extra_bytes = 0usize;
 
     for raw_rel in &config.extra_dictionaries {
-        let dict_path = if is_auto_discovered {
-            resolve_confined_extra_dict(&config_base_dir, &workspace_root, raw_rel)?
+        let (dict_path, dict_file) = if is_auto_discovered {
+            resolve_and_open_confined_extra_dict(&config_base_dir, &workspace_root, raw_rel)?
         } else {
-            resolve_explicit_extra_dict(&config_base_dir, raw_rel)?
+            resolve_and_open_explicit_extra_dict(&config_base_dir, raw_rel)?
         };
 
-        let raw = read_bounded_utf8_file(
+        let raw = read_bounded_utf8_from_file(
+            dict_file,
             &dict_path,
             limits.max_dictionary_bytes,
             "max_dictionary_bytes",
@@ -224,10 +280,30 @@ pub fn read_bounded_utf8_file(
     max_bytes: usize,
     limit_kind: &'static str,
 ) -> Result<String, CliError> {
-    let meta = fs::metadata(path).map_err(|source| CliError::Io {
+    let file = File::open(path).map_err(|source| CliError::Io {
         path: path.to_path_buf(),
         source,
     })?;
+    read_bounded_utf8_from_file(file, path, max_bytes, limit_kind)
+}
+
+/// Reads bounded UTF-8 text directly from an already-opened, verified `File` handle.
+pub(crate) fn read_bounded_utf8_from_file(
+    file: File,
+    path: &Path,
+    max_bytes: usize,
+    limit_kind: &'static str,
+) -> Result<String, CliError> {
+    let meta = file.metadata().map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(CliError::Config {
+            path: path.to_path_buf(),
+            message: "path must point to a regular file".to_owned(),
+        });
+    }
     if meta.len() > max_bytes as u64 {
         return Err(HonjiError::LimitExceeded {
             kind: limit_kind,
@@ -235,16 +311,26 @@ pub fn read_bounded_utf8_file(
         }
         .into());
     }
-    let bytes = fs::read(path).map_err(|source| CliError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+    file.take((max_bytes + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|source| CliError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     if bytes.len() > max_bytes {
         return Err(HonjiError::LimitExceeded {
             kind: limit_kind,
             limit: max_bytes,
         }
         .into());
+    }
+    if bytes.contains(&0) {
+        return Err(CliError::InvalidUtf8 {
+            path: path.to_path_buf(),
+            message: "file contains NUL byte".to_owned(),
+        });
     }
     String::from_utf8(bytes).map_err(|err| CliError::InvalidUtf8 {
         path: path.to_path_buf(),
@@ -349,11 +435,11 @@ fn format_toml_error(raw: &str, err: &toml::de::Error) -> String {
     }
 }
 
-fn resolve_confined_extra_dict(
+fn resolve_and_open_confined_extra_dict(
     base_dir: &Path,
     workspace_root: &Path,
     raw_rel: &str,
-) -> Result<PathBuf, CliError> {
+) -> Result<(PathBuf, File), CliError> {
     if raw_rel.is_empty() {
         return Err(CliError::TrustBoundary(
             "extra_dictionaries must not contain empty paths".to_owned(),
@@ -391,6 +477,7 @@ fn resolve_confined_extra_dict(
 
     let mut cur = workspace_root.to_path_buf();
     let components: Vec<_> = rel_from_ws.components().collect();
+    let mut final_meta = None;
     for (idx, comp) in components.iter().enumerate() {
         cur.push(comp.as_os_str());
         let meta = fs::symlink_metadata(&cur).map_err(|source| CliError::Io {
@@ -404,11 +491,14 @@ fn resolve_confined_extra_dict(
             )));
         }
         let is_last = idx + 1 == components.len();
-        if is_last && !meta.file_type().is_file() {
-            return Err(CliError::TrustBoundary(format!(
-                "extra_dictionaries entry `{}` must be a regular file",
-                cur.display()
-            )));
+        if is_last {
+            if !meta.file_type().is_file() {
+                return Err(CliError::TrustBoundary(format!(
+                    "extra_dictionaries entry `{}` must be a regular file",
+                    cur.display()
+                )));
+            }
+            final_meta = Some(meta);
         }
     }
 
@@ -422,17 +512,26 @@ fn resolve_confined_extra_dict(
         )));
     }
 
-    Ok(canon)
+    let lmeta = final_meta.ok_or_else(|| {
+        CliError::TrustBoundary(format!(
+            "extra_dictionaries entry `{raw_rel}` must refer to a file"
+        ))
+    })?;
+    let file = open_verified_regular_file(&canon, &lmeta)?;
+    Ok((canon, file))
 }
 
-fn resolve_explicit_extra_dict(base_dir: &Path, raw_rel: &str) -> Result<PathBuf, CliError> {
+fn resolve_and_open_explicit_extra_dict(
+    base_dir: &Path,
+    raw_rel: &str,
+) -> Result<(PathBuf, File), CliError> {
     if raw_rel.is_empty() {
         return Err(CliError::TrustBoundary(
             "extra_dictionaries must not contain empty paths".to_owned(),
         ));
     }
 
-    let candidate = lexical_normalize(&base_dir.join(raw_rel));
+    let candidate = absolutize_os_path(&base_dir.join(raw_rel));
     let meta = fs::symlink_metadata(&candidate).map_err(|source| CliError::Io {
         path: candidate.clone(),
         source,
@@ -444,7 +543,12 @@ fn resolve_explicit_extra_dict(base_dir: &Path, raw_rel: &str) -> Result<PathBuf
         )));
     }
 
-    Ok(candidate)
+    let canon = fs::canonicalize(&candidate).map_err(|source| CliError::Io {
+        path: candidate.clone(),
+        source,
+    })?;
+    let file = open_verified_regular_file(&canon, &meta)?;
+    Ok((canon, file))
 }
 
 fn validate_disabled_rules(
@@ -496,12 +600,78 @@ fn validate_disabled_rules(
     Ok(warnings)
 }
 
-pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
+/// Makes `path` absolute without lexically collapsing `..` components, so the OS
+/// resolves symlinks before parent traversal.
+pub(crate) fn absolutize_os_path(path: &Path) -> PathBuf {
     if path.is_absolute() {
-        lexical_normalize(path)
+        path.to_path_buf()
     } else {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        lexical_normalize(&cwd.join(path))
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    }
+}
+
+/// Resolves `path` via OS canonicalization when it exists, or by canonicalizing its
+/// nearest existing ancestor and normalizing only the remaining non-existent tail.
+pub(crate) fn resolve_virtual_path(path: &Path) -> PathBuf {
+    let abs = absolutize_os_path(path);
+    if let Ok(canon) = fs::canonicalize(&abs) {
+        return canon;
+    }
+
+    let mut existing = PathBuf::new();
+    let mut tail = Vec::new();
+    let mut in_tail = false;
+
+    for comp in abs.components() {
+        if !in_tail {
+            match comp {
+                Component::Prefix(_) | Component::RootDir => {
+                    existing.push(comp.as_os_str());
+                }
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    existing.push("..");
+                    if fs::symlink_metadata(&existing).is_err() {
+                        in_tail = true;
+                    }
+                }
+                Component::Normal(s) => {
+                    let next = existing.join(s);
+                    if fs::symlink_metadata(&next).is_ok() {
+                        existing = next;
+                    } else {
+                        in_tail = true;
+                        tail.push(comp);
+                    }
+                }
+            }
+        } else {
+            tail.push(comp);
+        }
+    }
+
+    let base = fs::canonicalize(&existing).unwrap_or_else(|_| lexical_normalize(&existing));
+    if tail.is_empty() {
+        base
+    } else {
+        let mut combined = base;
+        for comp in tail {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !matches!(
+                        combined.components().next_back(),
+                        None | Some(Component::RootDir | Component::Prefix(_))
+                    ) {
+                        combined.pop();
+                    }
+                }
+                other => combined.push(other.as_os_str()),
+            }
+        }
+        combined
     }
 }
 
@@ -509,23 +679,29 @@ pub(crate) fn canonicalize_or_lexical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path))
 }
 
-pub(crate) fn nearest_existing_dir(abs_path: &Path) -> PathBuf {
-    if let Ok(meta) = fs::symlink_metadata(abs_path) {
+pub(crate) fn nearest_existing_dir_resolved(resolved: &Path) -> PathBuf {
+    if let Ok(meta) = fs::symlink_metadata(resolved) {
         if meta.file_type().is_dir() {
-            return abs_path.to_path_buf();
+            return fs::canonicalize(resolved).unwrap_or_else(|_| resolved.to_path_buf());
         }
-        if let Some(parent) = abs_path.parent() {
-            return nearest_existing_dir(parent);
+        if let Some(parent) = resolved.parent() {
+            return nearest_existing_dir_resolved(parent);
         }
     }
-    for ancestor in abs_path.ancestors().skip(1) {
+    for ancestor in resolved.ancestors().skip(1) {
         if let Ok(meta) = fs::symlink_metadata(ancestor)
             && meta.file_type().is_dir()
         {
-            return ancestor.to_path_buf();
+            return fs::canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
         }
     }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    std::env::current_dir()
+        .and_then(fs::canonicalize)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+pub(crate) fn nearest_existing_dir(path: &Path) -> PathBuf {
+    nearest_existing_dir_resolved(&resolve_virtual_path(path))
 }
 
 pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {

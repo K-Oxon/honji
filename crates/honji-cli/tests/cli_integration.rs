@@ -925,3 +925,361 @@ fn conformance_non_idempotent_boundary_via_cli() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_preserves_0600_permissions_and_rejects_hardlink_fix() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = TempDir::new("unix-perm-hardlink");
+    let secret = dir.write("secret.md", "公文書を改ざんした。\n");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let out = run_honji(
+        dir.path(),
+        &["check", "--fix", secret.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_str(&out));
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "公文書を改竄した。\n");
+    assert_eq!(
+        fs::metadata(&secret).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    for entry in fs::read_dir(dir.path()).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.starts_with(".honji-tmp-"), "leftover temp file: {name}");
+    }
+
+    // Hardlink must be rejected with exit 2 and preserve both links intact.
+    let link_a = dir.write("link_a.md", "公文書を改ざんした。\n");
+    let link_b = dir.path().join("link_b.md");
+    fs::hard_link(&link_a, &link_b).unwrap();
+    let ino_before = fs::metadata(&link_a).unwrap().ino();
+
+    let hl_out = run_honji(
+        dir.path(),
+        &["check", "--fix", link_a.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(exit_code(&hl_out), 2, "stderr: {}", stderr_str(&hl_out));
+    assert_eq!(fs::read_to_string(&link_a).unwrap(), "公文書を改ざんした。\n");
+    assert_eq!(fs::read_to_string(&link_b).unwrap(), "公文書を改ざんした。\n");
+    assert_eq!(fs::metadata(&link_a).unwrap().ino(), ino_before);
+    assert_eq!(fs::metadata(&link_b).unwrap().ino(), ino_before);
+    assert_eq!(fs::metadata(&link_a).unwrap().nlink(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_hardlink_and_junction_fix() {
+    let dir = TempDir::new("win-hardlink-junction");
+    let link_a = dir.write("link_a.md", "公文書を改ざんした。\n");
+    let link_b = dir.path().join("link_b.md");
+    fs::hard_link(&link_a, &link_b).unwrap();
+
+    let hl_out = run_honji(
+        dir.path(),
+        &["check", "--fix", link_a.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(exit_code(&hl_out), 2, "stderr: {}", stderr_str(&hl_out));
+    assert_eq!(fs::read_to_string(&link_a).unwrap(), "公文書を改ざんした。\n");
+    assert_eq!(fs::read_to_string(&link_b).unwrap(), "公文書を改ざんした。\n");
+
+    let target_dir = dir.path().join("real_sub");
+    fs::create_dir_all(&target_dir).unwrap();
+    let target_file = dir.write("real_sub/doc.md", "公文書を改ざんした。\n");
+    let junction = dir.path().join("junc_sub");
+    let mk = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&target_dir)
+        .output()
+        .expect("run mklink /J");
+    assert!(mk.status.success(), "mklink failed: {:?}", mk);
+
+    let junc_file = junction.join("doc.md");
+    let j_out = run_honji(
+        dir.path(),
+        &["check", "--fix", junc_file.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(exit_code(&j_out), 2, "stderr: {}", stderr_str(&j_out));
+    assert_eq!(
+        fs::read_to_string(&target_file).unwrap(),
+        "公文書を改ざんした。\n"
+    );
+}
+
+#[test]
+fn explicit_file_and_directory_order_does_not_change_nul_handling() {
+    let dir = TempDir::new("explicit-order");
+    let nul_file = dir.write("docs/nul.md", b"abc\0def");
+    dir.write("docs/clean.md", "公文書を改竄した。\n");
+
+    let out_dir_only = run_honji(dir.path(), &["check", "docs"], None);
+    assert_eq!(exit_code(&out_dir_only), 0, "stderr: {}", stderr_str(&out_dir_only));
+
+    let out_dir_then_file = run_honji(
+        dir.path(),
+        &["check", "docs", nul_file.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(exit_code(&out_dir_then_file), 2);
+
+    let out_file_then_dir = run_honji(
+        dir.path(),
+        &["check", nul_file.to_str().unwrap(), "docs"],
+        None,
+    );
+    assert_eq!(exit_code(&out_file_then_dir), 2);
+}
+
+#[test]
+fn non_git_project_directory_discovers_root_config_and_excludes_children() {
+    let dir = TempDir::new("nongit-boundary");
+    dir.write(
+        "project/honji.toml",
+        "schema_version = 1\ndisabled_rules = [\"kaizan\"]\nexclude_paths = [\"chapter/**\"]\n",
+    );
+    let protected = dir.write("project/chapter/a.md", "公文書を改ざんし、き損を防ぐ。\n");
+    let root_doc = dir.write("project/intro.md", "公文書を改ざんした。\n");
+
+    let out = run_honji(dir.path(), &["check", "--fix", "project"], None);
+    assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_str(&out));
+    assert_eq!(
+        fs::read_to_string(&protected).unwrap(),
+        "公文書を改ざんし、き損を防ぐ。\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&root_doc).unwrap(),
+        "公文書を改ざんした。\n"
+    );
+}
+
+#[test]
+fn missing_explicit_config_fails_even_with_zero_targets() {
+    let dir = TempDir::new("missing-config-zero");
+    fs::create_dir_all(dir.path().join("schemas")).unwrap();
+
+    let out = run_honji(
+        dir.path(),
+        &[
+            "check",
+            "--format",
+            "json",
+            "--config",
+            "missing-ci-policy.toml",
+            "schemas",
+        ],
+        None,
+    );
+    assert_eq!(exit_code(&out), 2, "stdout: {}", stdout_str(&out));
+    assert!(!stderr_str(&out).trim().is_empty());
+}
+
+#[test]
+fn explicit_config_applies_across_multiple_workspaces() {
+    let dir = TempDir::new("multi-ws-config");
+    let cfg = dir.write("shared/honji.toml", "schema_version = 1\nprofile = \"conservative\"\n");
+    let f1 = dir.write("ws1/a.md", "公文書を改ざんした。\n");
+    let f2 = dir.write("ws2/b.md", "財政が破たんした。\n");
+
+    let out = run_honji(
+        dir.path(),
+        &[
+            "check",
+            "--fix",
+            "--config",
+            cfg.to_str().unwrap(),
+            f1.to_str().unwrap(),
+            f2.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_str(&out));
+    assert_eq!(fs::read_to_string(&f1).unwrap(), "公文書を改竄した。\n");
+    assert_eq!(fs::read_to_string(&f2).unwrap(), "財政が破綻した。\n");
+}
+
+#[test]
+fn three_file_partial_failure_invalid_utf8_and_missing_discovery() {
+    // Case A: middle file is invalid UTF-8.
+    let dir_a = TempDir::new("partial-3-utf8");
+    let f1 = dir_a.write("01_first.md", "公文書を改ざんした。\n");
+    let sjis = [0x82u8, 0xa0, b'\n'];
+    let f2 = dir_a.write("02_invalid.md", sjis);
+    let f3 = dir_a.write("03_last.md", "財政が破たんした。\n");
+
+    let json_a = run_honji(
+        dir_a.path(),
+        &[
+            "check",
+            "--format",
+            "json",
+            "01_first.md",
+            "02_invalid.md",
+            "03_last.md",
+        ],
+        None,
+    );
+    assert_eq!(exit_code(&json_a), 2, "stderr: {}", stderr_str(&json_a));
+    let parsed_a: Value = serde_json::from_str(&stdout_str(&json_a)).expect("valid JSON");
+    assert_eq!(parsed_a["summary"]["filesScanned"], 2);
+    assert_eq!(parsed_a["summary"]["errorsCount"], 1);
+    assert_eq!(parsed_a["diagnostics"].as_array().unwrap().len(), 2);
+    assert_eq!(parsed_a["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(parsed_a["errors"][0]["path"], "02_invalid.md");
+
+    let fix_a = run_honji(
+        dir_a.path(),
+        &["check", "--fix", "01_first.md", "02_invalid.md", "03_last.md"],
+        None,
+    );
+    assert_eq!(exit_code(&fix_a), 2);
+    assert!(
+        stderr_str(&fix_a).contains("updated 1 file(s), failed 1 file(s), unprocessed 1 file(s)"),
+        "stderr: {}",
+        stderr_str(&fix_a)
+    );
+    assert_eq!(fs::read_to_string(&f1).unwrap(), "公文書を改竄した。\n");
+    assert_eq!(fs::read(&f2).unwrap(), sjis);
+    assert_eq!(fs::read_to_string(&f3).unwrap(), "財政が破たんした。\n");
+
+    // Case B: middle file is missing during discovery.
+    let dir_b = TempDir::new("partial-3-missing");
+    let b1 = dir_b.write("01_first.md", "公文書を改ざんした。\n");
+    let b3 = dir_b.write("03_last.md", "財政が破たんした。\n");
+
+    let json_b = run_honji(
+        dir_b.path(),
+        &[
+            "check",
+            "--format",
+            "json",
+            "01_first.md",
+            "02_missing.md",
+            "03_last.md",
+        ],
+        None,
+    );
+    assert_eq!(exit_code(&json_b), 2, "stderr: {}", stderr_str(&json_b));
+    let parsed_b: Value = serde_json::from_str(&stdout_str(&json_b)).expect("valid JSON");
+    assert_eq!(parsed_b["summary"]["filesScanned"], 2);
+    assert_eq!(parsed_b["summary"]["errorsCount"], 1);
+    assert_eq!(parsed_b["diagnostics"].as_array().unwrap().len(), 2);
+    assert_eq!(parsed_b["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(parsed_b["errors"][0]["path"], "02_missing.md");
+
+    let fix_b = run_honji(
+        dir_b.path(),
+        &["check", "--fix", "01_first.md", "02_missing.md", "03_last.md"],
+        None,
+    );
+    assert_eq!(exit_code(&fix_b), 2);
+    assert!(
+        stderr_str(&fix_b).contains("updated 0 file(s), failed 1 file(s), unprocessed 2 file(s)"),
+        "stderr: {}",
+        stderr_str(&fix_b)
+    );
+    assert_eq!(fs::read_to_string(&b1).unwrap(), "公文書を改ざんした。\n");
+    assert_eq!(fs::read_to_string(&b3).unwrap(), "財政が破たんした。\n");
+}
+
+#[test]
+fn github_format_escapes_errors_and_stdin_fix_honors_efm_and_excludes() {
+    let dir = TempDir::new("github-err-stdin-efm");
+
+    // 1. GitHub format must escape newlines and `::` in stderr errors.
+    let bad_name = "bad\n::error::injected.md";
+    let gh_err = run_honji(dir.path(), &["check", "--format", "github", bad_name], None);
+    assert_eq!(exit_code(&gh_err), 2);
+    let err_out = stderr_str(&gh_err);
+    assert_eq!(err_out.lines().count(), 1, "stderr split lines: {err_out}");
+    assert!(!err_out.contains("::"), "unescaped :: in stderr: {err_out}");
+    assert!(err_out.contains("%0A"), "expected escaped newline: {err_out}");
+
+    // 2. `--fix --format efm -` emits EFM diagnostics on stderr.
+    let efm_out = run_honji(
+        dir.path(),
+        &["check", "--fix", "--format", "efm", "-"],
+        Some("公文書を改ざんし、き損を防ぐ。\n".as_bytes()),
+    );
+    assert_eq!(exit_code(&efm_out), 1);
+    assert_eq!(stdout_str(&efm_out), "公文書を改竄し、き損を防ぐ。\n");
+    let efm_err = stderr_str(&efm_out);
+    assert!(efm_err.contains("-:1:"), "expected EFM on stderr: {efm_err}");
+    assert!(efm_err.contains("[tier1/kison]"), "stderr: {efm_err}");
+
+    // 3. `--stdin-filename` honors `exclude_paths`.
+    dir.write("honji.toml", "exclude_paths = [\"archive/**\"]\n");
+    let ex_check = run_honji(
+        dir.path(),
+        &[
+            "check",
+            "-",
+            "--format",
+            "json",
+            "--stdin-filename",
+            "archive/a.md",
+        ],
+        Some("公文書を改ざんした。\n".as_bytes()),
+    );
+    assert_eq!(exit_code(&ex_check), 0, "stderr: {}", stderr_str(&ex_check));
+    let ex_json: Value = serde_json::from_str(&stdout_str(&ex_check)).unwrap();
+    assert_eq!(ex_json["summary"]["filesScanned"], 0);
+    assert_eq!(ex_json["diagnostics"].as_array().unwrap().len(), 0);
+
+    let ex_fix = run_honji(
+        dir.path(),
+        &["check", "--fix", "-", "--stdin-filename", "archive/a.md"],
+        Some("公文書を改ざんした。\n".as_bytes()),
+    );
+    assert_eq!(exit_code(&ex_fix), 0, "stderr: {}", stderr_str(&ex_fix));
+    assert_eq!(stdout_str(&ex_fix), "公文書を改ざんした。\n");
+}
+
+#[test]
+fn sarif_escapes_braces_in_messages_and_rule_descriptions() {
+    let dir = TempDir::new("sarif-braces");
+    dir.write(
+        "extra.toml",
+        r#"schema_version = 1
+
+[meta]
+tier = "tier1"
+description = "sarif brace test"
+
+[[rules]]
+id = "brace-rule"
+origin = "custom"
+pattern = "特別誤字"
+fix = "suggest"
+pos = "noun"
+suggestions = [{ text = "特別正字", reading = "とくべつせいじ" }]
+note = "書式の {0} を保持"
+note_status = "verified"
+"#,
+    );
+    dir.write("honji.toml", "extra_dictionaries = [\"./extra.toml\"]\n");
+    dir.write("doc.md", "特別誤字がある。\n");
+
+    let out = run_honji(dir.path(), &["check", "--format", "sarif", "doc.md"], None);
+    assert_eq!(exit_code(&out), 1, "stderr: {}", stderr_str(&out));
+    let sarif: Value = serde_json::from_str(&stdout_str(&out)).unwrap();
+    let run = &sarif["runs"][0];
+    let msg = run["results"][0]["message"]["text"].as_str().unwrap();
+    assert!(msg.contains("{{0}}"), "expected escaped braces in result message: {msg}");
+    assert!(
+        !msg.replace("{{0}}", "").contains("{0}"),
+        "unescaped placeholder in result message: {msg}"
+    );
+    let rule_desc = run["tool"]["driver"]["rules"][0]["fullDescription"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        rule_desc.contains("{{0}}"),
+        "expected escaped braces in rule description: {rule_desc}"
+    );
+}
