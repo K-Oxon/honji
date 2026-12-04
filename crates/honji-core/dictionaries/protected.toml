@@ -31,6 +31,21 @@ category = "law"
 note = "障害者虐待の防止、障害者の養護者に対する支援等に関する法律の通称。"
 
 [[entries]]
+pattern = "障害者雇用促進法"
+category = "law"
+note = "障害者の雇用の促進等に関する法律の通称。"
+
+[[entries]]
+pattern = "障害者差別解消法"
+category = "law"
+note = "障害を理由とする差別の解消の推進に関する法律の通称。"
+
+[[entries]]
+pattern = "発達障害者支援法"
+category = "law"
+note = "日本の法律の正式名称（平成16年法律第167号）。"
+
+[[entries]]
 pattern = "建築基準法"
 category = "law"
 note = "日本の法律の正式名称（昭和25年法律第201号）。"
@@ -51,9 +66,189 @@ category = "organization"
 note = "弁理士法に基づく法定団体名。"
 
 [[entries]]
+pattern = "弁護士"
+category = "organization"
+note = "日本の法令上の資格・職名。"
+
+[[entries]]
+pattern = "弁護人"
+category = "law"
+note = "刑事訴訟法上の法定用語。"
+
+[[entries]]
+pattern = "弁護士会"
+category = "organization"
+note = "弁護士法に基づく団体名称。"
+
+[[entries]]
+pattern = "弁護士法人"
+category = "organization"
+note = "弁護士法に基づく法人名称。"
+
+[[entries]]
+pattern = "障害者"
+category = "law"
+note = "日本の法令・公的制度上の表記。"
+
+[[entries]]
+pattern = "発達障害"
+category = "law"
+note = "医学・福祉・法令上の定着表記。"
+
+[[entries]]
+pattern = "障害年金"
+category = "law"
+note = "日本の社会保障制度上の正式名称。"
+
+[[entries]]
+pattern = "障害手当"
+category = "law"
+note = "日本の社会保障制度上の用語。"
+
+[[entries]]
+pattern = "障害児"
+category = "law"
+note = "児童福祉法等の法令上の表記。"
+
+[[entries]]
+pattern = "障害福祉"
+category = "law"
+note = "日本の福祉制度上の定着表記。"
+
+[[entries]]
+pattern = "身体障害"
+category = "law"
+note = "身体障害者福祉法等の法令・医療上の表記。"
+
+[[entries]]
+pattern = "知的障害"
+category = "law"
+note = "知的障害者福祉法等の法令・医療上の表記。"
+
+[[entries]]
+pattern = "精神障害"
+category = "law"
+note = "精神保健福祉法等の法令・医療上の表記。"
+
+[[entries]]
+pattern = "視覚障害"
+category = "law"
+note = "医療・福祉上の定着表記。"
+
+[[entries]]
+pattern = "聴覚障害"
+category = "law"
+note = "医療・福祉上の定着表記。"
+
+[[entries]]
+pattern = "学習障害"
+category = "law"
+note = "教育・医療上の定着表記。"
+
+[[entries]]
+pattern = "嚥下障害"
+category = "proper_noun"
+note = "医学上の定着した診断・症状名。"
+
+[[entries]]
+pattern = "広汎性発達障害"
+category = "law"
+note = "診断名としての定着表記。"
+
+[[entries]]
+pattern = "システム障害"
+category = "proper_noun"
+note = "情報処理・運用の定着した複合語。"
+
+[[entries]]
+pattern = "通信障害"
+category = "proper_noun"
+note = "電気通信分野の定着した複合語。"
+
+[[entries]]
+pattern = "機能障害"
+category = "proper_noun"
+note = "医学・工学分野の定着した複合語。"
+
+[[entries]]
+pattern = "障害物"
+category = "native_homograph"
+note = "現代日本語で定着した表記。"
+
+[[entries]]
+pattern = "障害競走"
+category = "proper_noun"
+note = "競馬・陸上競技の正式種目名。"
+
+[[entries]]
+pattern = "保育園"
+category = "organization"
+note = "児童福祉施設の一般名称（明治期以来の「保育」表記）。"
+
+[[entries]]
+pattern = "保育所"
+category = "law"
+note = "児童福祉法に基づく児童福祉施設の正式名称。"
+
+[[entries]]
+pattern = "保育士"
+category = "law"
+note = "児童福祉法に基づく国家資格の正式名称。"
+
+[[entries]]
+pattern = "保育料"
+category = "law"
+note = "児童福祉制度・自治体実務上の定着表記。"
+
+[[entries]]
+pattern = "保育室"
+category = "organization"
+note = "保育施設内の設備・事業所名称。"
+
+[[entries]]
+pattern = "学童保育"
+category = "organization"
+note = "放課後児童健全育成事業の定着表記。"
+
+[[entries]]
+pattern = "病児保育"
+category = "organization"
+note = "児童福祉事業上の定着表記。"
+
+[[entries]]
+pattern = "こん包業"
+category = "law"
+note = "日本標準産業分類における業種表記。"
+
+[[entries]]
+pattern = "新選組"
+category = "proper_noun"
+note = "歴史上の固有名詞（一般の表記慣行に従い保護）。"
+
+[[entries]]
+pattern = "日本車輌"
+category = "proper_noun"
+note = "企業名・固有名詞。"
+
+[[entries]]
+pattern = "日本車両"
+category = "proper_noun"
+note = "企業名・固有名詞（日本車輌製造の略称）。"
+
+[[entries]]
+pattern = "讃岐"
+category = "proper_noun"
+note = "地名・固有名詞。"
+
+[[entries]]
+pattern = "白亜紀"
+category = "proper_noun"
+note = "地質時代の定着した学術用語。"
+
+[[entries]]
 pattern = "欠伸"
 category = "native_homograph"
-note = "あくび。「欠」本来の字義（大きく口を開けて息を吐く）であり「缺」ではない。"
+note = "あくび。「欠」本来の字義であり「缺」ではない。"
 
 [[entries]]
 pattern = "欠缺"
