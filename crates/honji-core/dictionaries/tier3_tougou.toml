@@ -1,0 +1,346 @@
+schema_version = 1
+
+[meta]
+tier = "tier3"
+description = "別字統合の分離"
+dictionary_version = "0.1.0"
+
+[[rules]]
+id = "benbetsu"
+origin = "toyo_merger_multi"
+pattern = "弁別"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "辨別", reading = "べんべつ" },
+]
+note = "「辨」は見分ける・区別する意（説文解字）。1949年当用漢字字体表で他の4字と共に「弁」へ統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["善悪を弁別する", "善悪を辨別する"],
+  ["音色の弁別が難しい", "音色の辨別が難しい"],
+]
+tests.pass = [
+  "善悪を辨別する",
+  "物事を区別する",
+]
+
+[[rules]]
+id = "kaben"
+origin = "toyo_merger_multi"
+pattern = "花弁"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "花瓣", reading = "かべん" },
+]
+note = "「瓣」は瓜の種や花びらを指す字（説文解字）。当用漢字字体表で「弁」に統合され、植物用語の字義が失われた。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["桜の花弁が散る", "桜の花瓣が散る"],
+  ["白い花弁が開く", "白い花瓣が開く"],
+]
+tests.pass = [
+  "桜の花瓣が散る",
+  "美しい花びらが舞う",
+]
+
+[[rules]]
+id = "bengo"
+origin = "toyo_merger_multi"
+pattern = "弁護"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "辯護", reading = "べんご" },
+]
+note = "「辯」は言葉で述べ論じる意（説文解字）。当用漢字字体表で「弁」に統合された。法定名・団体名は保護対象。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["被告人を弁護する", "被告人を辯護する"],
+  ["弁護団を結成する", "辯護団を結成する"],
+]
+tests.pass = [
+  "被告人を辯護する",
+  "法廷で主張を述べる",
+]
+
+[[rules]]
+id = "benmei"
+origin = "toyo_merger_multi"
+pattern = "弁明"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "辯明", reading = "べんめい" },
+]
+note = "「辯」は言葉で筋道を立てて述べる意（説文解字）。当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["失言について弁明する", "失言について辯明する"],
+  ["弁明の機会を与える", "辯明の機会を与える"],
+]
+tests.pass = [
+  "疑惑について辯明する",
+  "事情を説明する",
+]
+
+[[rules]]
+id = "benron"
+origin = "toyo_merger_multi"
+pattern = "弁論"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "辯論", reading = "べんろん" },
+]
+note = "「辯」は言論・議論を行う意（説文解字）。当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["口頭弁論を開く", "口頭辯論を開く"],
+  ["熱心に弁論を交わす", "熱心に辯論を交わす"],
+]
+tests.pass = [
+  "口頭辯論を開く",
+  "活発に議論する",
+]
+
+[[rules]]
+id = "benshou"
+origin = "toyo_merger_multi"
+pattern = "弁償"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "辨償", reading = "べんしょう" },
+]
+note = "「辨」は取りさばき償う・わきまえて処理する意（広韻）。当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "表外漢字字体表(2000)"]
+tests.hit = [
+  ["損害を弁償する", "損害を辨償する"],
+  ["修理費の弁償を求める", "修理費の辨償を求める"],
+]
+tests.pass = [
+  "損害を辨償する",
+  "費用を賠償する",
+]
+
+[[rules]]
+id = "benpatsu"
+origin = "toyo_merger_multi"
+pattern = "弁髪"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "辮髪", reading = "べんぱつ" },
+]
+note = "「辮」は糸や髪を編み組む意（説文解字）。当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["長い弁髪を結う", "長い辮髪を結う"],
+  ["清代の弁髪令", "清代の辮髪令"],
+]
+tests.pass = [
+  "長い辮髪を結う",
+  "黒髪を編み込む",
+]
+
+[[rules]]
+id = "gouben"
+origin = "toyo_merger_multi"
+pattern = "合弁"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "合辦", reading = "ごうべん" },
+]
+not_followed_by = ["花", "類"]
+exclude = ["合弁花", "合弁花類"]
+note = "「辦」は力を尽くして事業を取り扱う意（説文解字）。合辦事業の「辦」は当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["合弁会社を設立する", "合辦会社を設立する"],
+  ["日系との合弁事業", "日系との合辦事業"],
+]
+tests.pass = [
+  "合辦会社を設立する",
+  "共同出資で事業を始める",
+]
+
+[[rules]]
+id = "goubenka"
+origin = "toyo_merger_multi"
+pattern = "合弁花"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "合瓣花", reading = "ごうべんか" },
+]
+note = "植物学で花びらが合一した花を「合瓣花」と書く。「瓣」は当用漢字字体表で「弁」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["朝顔は合弁花に分類される", "朝顔は合瓣花に分類される"],
+  ["合弁花類の特徴を調べる", "合瓣花類の特徴を調べる"],
+]
+tests.pass = [
+  "朝顔は合瓣花に分類される",
+  "花びらが離れた植物",
+]
+
+[[rules]]
+id = "benjiru"
+origin = "toyo_merger_multi"
+pattern = "弁じ"
+fix = "suggest"
+pos = "verb"
+conj = "ichidan"
+suggestions = [
+  { text = "辨じ", reading = "べんじ", gloss = "見分けて処理する・用を足す・まかなう" },
+  { text = "辯じ", reading = "べんじ", gloss = "言葉で述べ立てる・弁舌をふるう" },
+]
+note = "新字体「弁」は「辨」（処理する・わきまえる）と「辯」（言葉で論じる）等の別字を統合したため文脈による区別を要する。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["熱心に弁じる", "熱心に辨じる"],
+  ["一人で用を弁じた", "一人で用を辨じた"],
+]
+tests.pass = [
+  "弁当を食べてから出かける",
+  "勘弁してほしいと頼む",
+]
+
+[[rules]]
+id = "yotei"
+origin = "toyo_merger_1to1"
+pattern = "予定"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "豫定", reading = "よてい" },
+]
+note = "「豫」はあらかじめ・前もっての意（説文解字）。1949年当用漢字字体表で「予」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["来週に予定を立てる", "来週に豫定を立てる"],
+  ["予定どおりに到着した", "豫定どおりに到着した"],
+]
+tests.pass = [
+  "来週の豫定を立てる",
+  "予てより準備していた",
+]
+
+[[rules]]
+id = "yoyuu"
+origin = "toyo_merger_1to1"
+pattern = "余裕"
+fix = "unsafe"
+pos = "noun"
+suggestions = [
+  { text = "餘裕", reading = "よゆう" },
+]
+note = "「餘」は満ちて残る・余分の意（説文解字）。1949年当用漢字字体表で「余」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["時間に余裕がある", "時間に餘裕がある"],
+  ["心の余裕を失わない", "心の餘裕を失わない"],
+]
+tests.pass = [
+  "時間に餘裕がある",
+  "余が責任を引き受ける",
+]
+
+[[rules]]
+id = "geijutsu"
+origin = "toyo_merger_1to1"
+pattern = "芸術"
+fix = "unsafe"
+pos = "noun"
+suggestions = [
+  { text = "藝術", reading = "げいじゅつ" },
+]
+note = "「藝」は植え育てる技芸の意（説文解字）。1949年当用漢字字体表で香草を意味する別字「芸」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["現代の芸術を鑑賞する", "現代の藝術を鑑賞する"],
+  ["芸術作品にふれる", "藝術作品にふれる"],
+]
+tests.pass = [
+  "現代の藝術を鑑賞する",
+  "古典文学の味わい",
+]
+
+[[rules]]
+id = "ketsubou"
+origin = "toyo_merger_1to1"
+pattern = "欠乏"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "缺乏", reading = "けつぼう" },
+]
+note = "「缺」は器が欠け損なわれる・足りない意（説文解字）。1949年当用漢字字体表であくびを意味する「欠」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["物資が欠乏する", "物資が缺乏する"],
+  ["栄養の欠乏を防ぐ", "栄養の缺乏を防ぐ"],
+]
+tests.pass = [
+  "物資が缺乏する",
+  "退屈であくびが出る",
+]
+
+[[rules]]
+id = "ketsuraku"
+origin = "toyo_merger_1to1"
+pattern = "欠落"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "缺落", reading = "けつらく" },
+]
+note = "「缺」は欠け落ちる意（説文解字）。当用漢字字体表で別字「欠」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["記録が欠落している", "記録が缺落している"],
+  ["視点の欠落を補う", "視点の缺落を補う"],
+]
+tests.pass = [
+  "記録が缺落している",
+  "部品が抜け落ちる",
+]
+
+[[rules]]
+id = "kesseki"
+origin = "toyo_merger_1to1"
+pattern = "欠席"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "缺席", reading = "けっせき" },
+]
+note = "「缺」は席を欠く・不在の意（説文解字）。当用漢字字体表で別字「欠」に統合された。"
+note_status = "verified"
+sources = ["当用漢字字体表(1949)", "説文解字"]
+tests.hit = [
+  ["会議を欠席する", "会議を缺席する"],
+  ["無断欠席を戒める", "無断缺席を戒める"],
+]
+tests.pass = [
+  "会議を缺席する",
+  "出席者を確認する",
+]

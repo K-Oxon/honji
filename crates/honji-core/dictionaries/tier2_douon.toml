@@ -1,0 +1,436 @@
+schema_version = 1
+
+[meta]
+tier = "tier2"
+description = "同音書きかえの差し戻し"
+dictionary_version = "0.1.0"
+
+[[rules]]
+id = "henshu"
+origin = "kakikae1956"
+pattern = "編集"
+fix = "unsafe"
+pos = "sahen"
+suggestions = [
+  { text = "編輯", reading = "へんしゅう" },
+]
+note = "「輯」は資料や文章を集め整える意（説文解字）。1956年「同音の漢字による書きかえ」で「集」に代えられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["雑誌を編集する", "雑誌を編輯する"],
+  ["編集作業を進める", "編輯作業を進める"],
+]
+tests.pass = [
+  "雑誌を編輯する",
+  "原稿を編む",
+]
+
+[[rules]]
+id = "kishaku"
+origin = "kakikae1956"
+pattern = "希釈"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "稀釈", reading = "きしゃく" },
+]
+note = "「稀」は薄い・まばらの意（説文解字）。1956年「同音の漢字による書きかえ」で「希」へ書きかえられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["溶液を希釈する", "溶液を稀釈する"],
+  ["希釈倍率を確認する", "稀釈倍率を確認する"],
+]
+tests.pass = [
+  "溶液を稀釈する",
+  "濃度を薄める",
+]
+
+[[rules]]
+id = "sharyou"
+origin = "kakikae1956"
+pattern = "車両"
+fix = "unsafe"
+pos = "noun"
+suggestions = [
+  { text = "車輛", reading = "しゃりょう" },
+]
+note = "「輛」は車を数える助数詞・車輪の対の意（説文解字）。戦前から「車両」も併用されたが、1956年「同音の漢字による書きかえ」で「両」に統一された。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["車両の点検を行う", "車輛の点検を行う"],
+  ["鉄道車両を導入する", "鉄道車輛を導入する"],
+]
+tests.pass = [
+  "新幹線の車輛を点検する",
+  "乗用車の整備を行う",
+]
+
+[[rules]]
+id = "okusoku"
+origin = "joyo2010"
+pattern = "憶測"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "臆測", reading = "おくそく" },
+]
+note = "「臆」は胸・心のうちで推し量る意。1956年書きかえで「憶」とされたが、2010年改定常用漢字表で「臆」が表内に復帰した。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "同音の漢字による書きかえ(1956)"]
+tests.hit = [
+  ["憶測で語らない", "臆測で語らない"],
+  ["根拠のない憶測が飛ぶ", "根拠のない臆測が飛ぶ"],
+]
+tests.pass = [
+  "臆測を排する",
+  "当時の出来事を記憶する",
+]
+
+[[rules]]
+id = "kison-kakikae"
+origin = "kakikae1956"
+pattern = "棄損"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "毀損", reading = "きそん" },
+]
+note = "「毀」は壊し傷つける意（説文解字）。1956年書きかえで「棄損」が当てられたが、2010年常用漢字表で「毀」が追加された。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["信用を棄損する", "信用を毀損する"],
+  ["名誉の棄損にあたる", "名誉の毀損にあたる"],
+]
+tests.pass = [
+  "名誉を毀損する",
+  "書類を破棄する",
+]
+
+[[rules]]
+id = "kouhan"
+origin = "joyo2010"
+pattern = "広範"
+fix = "safe"
+pos = "adj_na"
+suggestions = [
+  { text = "広汎", reading = "こうはん" },
+]
+not_followed_by = ["囲"]
+exclude = ["広範囲"]
+note = "「汎」は広くゆきわたる意（説文解字）。1956年書きかえで「範」に代えられたが、2010年改定常用漢字表で「汎」が追加された。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "同音の漢字による書きかえ(1956)", "説文解字"]
+tests.hit = [
+  ["広範な支持を集める", "広汎な支持を集める"],
+  ["広範に調査を行う", "広汎に調査を行う"],
+]
+tests.pass = [
+  "広範囲にわたって調査する",
+  "広汎な分野に及ぶ",
+]
+
+[[rules]]
+id = "zessan"
+origin = "kakikae1956"
+pattern = "絶賛"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "絶讃", reading = "ぜっさん" },
+]
+note = "「讃」は言葉をつくしてほめたたえる意（説文解字）。印刷標準字体は「讃」（表外漢字字体表）。1956年書きかえで「賛」が当てられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["批評家から絶賛された", "批評家から絶讃された"],
+  ["観客の絶賛を浴びる", "観客の絶讃を浴びる"],
+]
+tests.pass = [
+  "批評家から絶讃された",
+  "計画に賛成する",
+]
+
+[[rules]]
+id = "soutei"
+origin = "kakikae1956"
+pattern = "装丁"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "装幀", reading = "そうてい", gloss = "書物の表紙・意匠の体裁を整えること" },
+  { text = "装釘", reading = "そうてい", gloss = "書物を綴じ固めて製本すること" },
+]
+note = "書物の外観意匠を指す「装幀」と製本綴じを指す「装釘」が1956年書きかえで「装丁」に統合された。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)"]
+tests.hit = [
+  ["美しい装丁の本", "美しい装幀の本"],
+  ["新刊の装丁を手掛ける", "新刊の装幀を手掛ける"],
+]
+tests.pass = [
+  "美しい装幀の本",
+  "丁寧な装釘を施す",
+]
+
+[[rules]]
+id = "koufun"
+origin = "kakikae1956"
+pattern = "興奮"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "昂奮", reading = "こうふん", gloss = "感情や気分が高ぶり奮い立つこと" },
+  { text = "亢奮", reading = "こうふん", gloss = "気持や神経が高ぶり昂進すること" },
+]
+note = "1956年「同音の漢字による書きかえ」で「昂奮」「亢奮」に「興奮」が当てられた（戦前より「昂奮」と「興奮」は併用も見られる）。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)"]
+tests.hit = [
+  ["観衆が興奮する", "観衆が昂奮する"],
+  ["興奮を抑えきれない", "昂奮を抑えきれない"],
+]
+tests.pass = [
+  "感情が昂奮する",
+  "気分が昂揚する",
+]
+
+[[rules]]
+id = "nisshoku"
+origin = "kakikae1956"
+pattern = "日食"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "日蝕", reading = "にっしょく", gloss = "月が太陽を隠す天文現象" },
+]
+not_preceded_by = ["毎"]
+not_followed_by = ["べ", "う", "い"]
+exclude = ["毎日食", "一日食"]
+note = "「蝕」は虫が葉を食むように少しずつ欠ける意（説文解字）。天文現象の「日蝕」は1956年書きかえで「日食」とされた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["皆既日食を観測する", "皆既日蝕を観測する"],
+  ["次の日食は来世紀だ", "次の日蝕は来世紀だ"],
+]
+tests.pass = [
+  "毎日食べる習慣",
+  "皆既日蝕を観測する",
+]
+
+[[rules]]
+id = "gesshoku"
+origin = "kakikae1956"
+pattern = "月食"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "月蝕", reading = "げっしょく", gloss = "地球の影が月を隠す天文現象" },
+]
+not_preceded_by = ["毎"]
+not_followed_by = ["べ", "う", "い"]
+exclude = ["毎月食"]
+note = "「蝕」は徐々に欠け損なわれる意。天文現象の「月蝕」は1956年「同音の漢字による書きかえ」で「月食」とされた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["皆既月食が始まった", "皆既月蝕が始まった"],
+  ["月食の観測会を開く", "月蝕の観測会を開く"],
+]
+tests.pass = [
+  "毎月食べる料理",
+  "皆既月蝕を眺める",
+]
+
+[[rules]]
+id = "shuushuu"
+origin = "kakikae1956"
+pattern = "収集"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "蒐集", reading = "しゅうしゅう", gloss = "美術品・資料・切手などを趣味や研究のために集めること" },
+]
+note = "「蒐」は広く探し集める意（説文解字）。ごみ収集など一般的語義と趣味・学術の「蒐集」で書き分けられる。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["古書を収集する", "古書を蒐集する"],
+  ["資料の収集に奔走する", "資料の蒐集に奔走する"],
+]
+tests.pass = [
+  "古書を蒐集する",
+  "資源ごみを回収する",
+]
+
+[[rules]]
+id = "tentou"
+origin = "kakikae1956"
+pattern = "転倒"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "顛倒", reading = "てんとう", gloss = "上下・本末・秩序がさかさまになること" },
+]
+note = "「顛」は頭の頂上・ひっくり返る意で印刷標準字体は「顛」（表外漢字字体表）。物理的な転びと「本末顛倒」等で書き分けられる。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["本末転倒の議論だ", "本末顛倒の議論だ"],
+  ["主客転倒を招く", "主客顛倒を招く"],
+]
+tests.pass = [
+  "本末顛倒の議論だ",
+  "階段で転ぶ",
+]
+
+[[rules]]
+id = "chie"
+origin = "kakikae1956"
+pattern = "知恵"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "智慧", reading = "ちえ", gloss = "物事の道理を深く見抜く知性・仏教上の智" },
+]
+note = "「智慧」と「知恵」はいずれも戦前から用例が存在し、1956年書きかえでは「知恵」が標準とされた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)"]
+tests.hit = [
+  ["先人の知恵に学ぶ", "先人の智慧に学ぶ"],
+  ["知恵を絞って考える", "智慧を絞って考える"],
+]
+tests.pass = [
+  "先人の智慧に学ぶ",
+  "知識を深める",
+]
+
+[[rules]]
+id = "eichi"
+origin = "kakikae1956"
+pattern = "英知"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "叡智", reading = "えいち", gloss = "すぐれた深い知性・英邁な知恵" },
+]
+note = "「叡」は深く通じる・かしこい意（説文解字）。1956年「同音の漢字による書きかえ」で「英知」が当てられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["人類の英知を結集する", "人類の叡智を結集する"],
+  ["英知に満ちた判断", "叡智に満ちた判断"],
+]
+tests.pass = [
+  "人類の叡智を結集する",
+  "英気を養う",
+]
+
+[[rules]]
+id = "sendou"
+origin = "kakikae1956"
+pattern = "扇動"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "煽動", reading = "せんどう" },
+]
+note = "「煽」は火をあおり立てる意（康熙字典）。1956年「同音の漢字による書きかえ」で「扇」に書きかえられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "康熙字典"]
+tests.hit = [
+  ["群衆を扇動する", "群衆を煽動する"],
+  ["扇動的な言説を広める", "煽動的な言説を広める"],
+]
+tests.pass = [
+  "群衆を煽動する",
+  "扇風機を回す",
+]
+
+[[rules]]
+id = "ikou"
+origin = "kakikae1956"
+pattern = "意向"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "意嚮", reading = "いこう", gloss = "心の向かうところ・考えや思惑" },
+]
+note = "「嚮」は向かう・そちらを向く意（説文解字）。1956年「同音の漢字による書きかえ」で「意向」が当てられた。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["関係者の意向を聞く", "関係者の意嚮を聞く"],
+  ["本人の意向を尊重する", "本人の意嚮を尊重する"],
+]
+tests.pass = [
+  "関係者の意嚮を聞く",
+  "意見を交わす",
+]
+
+[[rules]]
+id = "kanjin"
+origin = "kakikae1956"
+pattern = "肝心"
+fix = "suggest"
+pos = "adj_na"
+suggestions = [
+  { text = "肝腎", reading = "かんじん", gloss = "極めて大切であること・要所" },
+]
+note = "「肝腎」と「肝心」は戦前から並存して用いられ、1956年書きかえで「肝心」に統一された。「腎」は2010年常用漢字表に追加。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "常用漢字表(2010)"]
+tests.hit = [
+  ["肝心な点を見落とす", "肝腎な点を見落とす"],
+  ["そこが最も肝心だ", "そこが最も肝腎だ"],
+]
+tests.pass = [
+  "肝腎な点を見落とす",
+  "肝臓の検査を受ける",
+]
+
+[[rules]]
+id = "shougai"
+origin = "kakikae1956"
+pattern = "障害"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "障礙", reading = "しょうがい", gloss = "妨げ・差し障り" },
+]
+note = "「障礙」は1956年書きかえで「障害」とされたが、「障害」の表記自体も戦前から併用されていた。法令名・団体名は保護対象。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "康熙字典"]
+tests.hit = [
+  ["通信に障害が生じる", "通信に障礙が生じる"],
+  ["計画の障害を取り除く", "計画の障礙を取り除く"],
+]
+tests.pass = [
+  "通信に障礙が生じる",
+  "進路を妨げる壁",
+]
+
+[[rules]]
+id = "hoiku"
+origin = "kakikae1956"
+pattern = "保育"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "哺育", reading = "ほいく", gloss = "乳を飲ませて育て養うこと" },
+]
+note = "「哺」は口にふくませて養う意で2010年常用漢字表に追加。児童福祉の「保育」と哺乳・養育の「哺育」では意味が異なる。"
+note_status = "verified"
+sources = ["同音の漢字による書きかえ(1956)", "常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["親鳥が雛を保育する", "親鳥が雛を哺育する"],
+  ["動物の人工保育に成功した", "動物の人工哺育に成功した"],
+]
+tests.pass = [
+  "動物の人工哺育に成功した",
+  "子どもを養育する",
+]

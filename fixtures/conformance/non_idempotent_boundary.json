@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "name": "non_idempotent_boundary",
+  "description": "Detection of non-idempotent single-pass fixes and boundary protection for NFD combining kana marks and variation selectors.",
+  "cases": [
+    {
+      "id": "non-idempotent-boundary-retrigger",
+      "description": "Rule A -> B followed by context rule XB -> XC must fail fix with NonIdempotentFix instead of looping or hiding remaining editable spans.",
+      "format": "plain",
+      "profile": "standard",
+      "fix_mode": "safe_only",
+      "extra_rules": [
+        { "id": "step-a-to-b", "pattern": "A", "replacement": "B", "fix": "safe" },
+        { "id": "step-xb-to-xc", "pattern": "XB", "replacement": "XC", "fix": "safe" }
+      ],
+      "input": "XA",
+      "expected_diagnostics": [
+        { "rule_id": "step-a-to-b", "pattern": "A", "span": { "start": 1, "end": 2 }, "suggestions": ["B"] }
+      ],
+      "expected_error": {
+        "kind": "NonIdempotentFix"
+      }
+    },
+    {
+      "id": "nfd-kana-matching-view-reverse-map",
+      "description": "NFD input 改さ\\u3099ん maps via matching view to rule 改ざん while preserving exact original UTF-8 byte span [0, 12).",
+      "format": "plain",
+      "profile": "conservative",
+      "fix_mode": "safe_only",
+      "input": "改さ\u3099んを確認する",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 0, "end": 12 }, "suggestions": ["改竄"] }
+      ],
+      "expected_fix": {
+        "text": "改竄を確認する",
+        "edits_applied": 1
+      }
+    },
+    {
+      "id": "nfd-combining-dakuten-at-start-not-stripped",
+      "description": "は\\u3099握 (ば握 in NFD) must not match rule は握 because combining dakuten belongs to は.",
+      "format": "plain",
+      "profile": "conservative",
+      "input": "は\u3099握",
+      "expected_diagnostics": []
+    },
+    {
+      "id": "svs-trailing-boundary-rejected",
+      "description": "Match immediately followed by variation selector U+FE00 must be rejected to prevent orphaned selectors.",
+      "format": "plain",
+      "profile": "conservative",
+      "input": "破たん\ufe00",
+      "expected_diagnostics": []
+    },
+    {
+      "id": "ivs-trailing-boundary-rejected",
+      "description": "Match immediately followed by ideographic variation selector U+E0100 must be rejected.",
+      "format": "plain",
+      "profile": "conservative",
+      "input": "き損\udb40\udd00",
+      "expected_diagnostics": []
+    }
+  ]
+}

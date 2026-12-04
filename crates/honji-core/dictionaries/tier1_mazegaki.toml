@@ -1,0 +1,631 @@
+schema_version = 1
+
+[meta]
+tier = "tier1"
+description = "交ぜ書きの駆除"
+dictionary_version = "0.1.0"
+
+[[rules]]
+id = "kison"
+origin = "joyo2010"
+pattern = "き損"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "毀損", reading = "きそん" },
+]
+not_followed_by = ["な", "ね", "じ"]
+exclude = ["書き損", "聞き損", "聴き損", "引き損", "焼き損", "たたき損"]
+note = "「毀」は器物が砕け壊れる意（説文解字）。2010年改定常用漢字表で常用漢字に追加された。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["文化財をき損した", "文化財を毀損した"],
+  ["信用をき損する行為", "信用を毀損する行為"],
+]
+tests.pass = [
+  "手紙を書き損じる",
+  "大事な話を聞き損ねた",
+  "たたき損ねた釘",
+]
+
+[[rules]]
+id = "kison-meiyo"
+origin = "joyo2010"
+pattern = "名誉き損"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "名誉毀損", reading = "めいよきそん" },
+]
+note = "「毀」は2010年改定常用漢字表に追加されており、「名誉毀損」と漢字で表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)"]
+tests.hit = [
+  ["名誉き損で訴える", "名誉毀損で訴える"],
+  ["名誉き損罪の成立", "名誉毀損罪の成立"],
+]
+tests.pass = [
+  "名誉毀損で訴える",
+  "名誉について議論する",
+]
+
+[[rules]]
+id = "kison-kibutsu"
+origin = "joyo2010"
+pattern = "器物き損"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "器物毀損", reading = "きぶつきそん" },
+]
+note = "「毀」は2010年改定常用漢字表に追加されており、「器物毀損」と漢字で表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)"]
+tests.hit = [
+  ["器物き損罪で起訴する", "器物毀損罪で起訴する"],
+  ["器物き損の被害届", "器物毀損の被害届"],
+]
+tests.pass = [
+  "器物毀損の容疑",
+  "器物を大切に扱う",
+]
+
+[[rules]]
+id = "kiretsu"
+origin = "joyo2010"
+pattern = "き裂"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "亀裂", reading = "きれつ" },
+]
+not_followed_by = ["く", "け", "き", "か", "こ", "れ"]
+exclude = ["引き裂", "ひき裂", "かき裂", "突き裂", "つき裂", "たたき裂"]
+note = "「亀」は1981年の常用漢字表制定時に追加された常用漢字であり、「亀裂」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)"]
+tests.hit = [
+  ["関係にき裂が入る", "関係に亀裂が入る"],
+  ["壁面にき裂を見つけた", "壁面に亀裂を見つけた"],
+]
+tests.pass = [
+  "封筒を引き裂く",
+  "岩肌に亀裂が生じる",
+]
+
+[[rules]]
+id = "haaku"
+origin = "hyogai"
+pattern = "は握"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "把握", reading = "はあく" },
+]
+not_followed_by = ["る", "り", "っ", "れ", "ら", "ろ", "手"]
+exclude = ["は握手", "は握り", "は握る", "は握っ", "は握れ", "は握ら", "は握ろ"]
+note = "「把」は手でつかみ取る意（説文解字）。当用・常用漢字表外のため交ぜ書きされるが「把握」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["現状をは握する", "現状を把握する"],
+  ["事実をは握している", "事実を把握している"],
+]
+tests.pass = [
+  "彼は握り飯を食べた",
+  "二人は握手した",
+]
+
+[[rules]]
+id = "shikou"
+origin = "hyogai"
+pattern = "し好"
+fix = "suggest"
+pos = "noun"
+suggestions = [
+  { text = "嗜好", reading = "しこう" },
+]
+not_preceded_by = ["少"]
+not_followed_by = ["み", "む", "め", "も", "ま", "き", "意", "感", "転", "奇", "調", "機"]
+exclude = ["少し好意", "少し好感", "少し好転", "少し好調"]
+note = "「嗜」はたしなむ・好む意（説文解字）。表外字のため「し好」と開かれるが、和語・別語との誤認を招きやすい。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["個人のし好に合わせる", "個人の嗜好に合わせる"],
+  ["し好品として親しまれる", "嗜好品として親しまれる"],
+]
+tests.pass = [
+  "少し好意を持っている",
+  "わたし好みの味だった",
+]
+
+[[rules]]
+id = "rachi"
+origin = "joyo2010"
+pattern = "ら致"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "拉致", reading = "らち" },
+]
+not_followed_by = ["し方", "します", "しません", "命", "死"]
+exclude = ["から致し", "から致す", "から致命", "から致死", "自ら致"]
+note = "「拉」は引き寄せる意。2010年改定常用漢字表に追加され、「拉致」と漢字で表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["民間人をら致する", "民間人を拉致する"],
+  ["ら致被害の救出", "拉致被害の救出"],
+]
+tests.pass = [
+  "だから致し方ない",
+  "そこから致命的な結果になった",
+]
+
+[[rules]]
+id = "ukai"
+origin = "hyogai"
+pattern = "う回"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "迂回", reading = "うかい" },
+]
+not_followed_by = ["数", "議", "社", "答", "覧", "収", "送", "線", "転", "っ", "ら", "り", "る", "れ", "ろ"]
+exclude = ["使う回路", "買う回数", "という回答"]
+note = "「迂」は遠回りする・曲がる意（説文解字）。表外字のため「う回」と書かれることがあるが「迂回」が本字。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["工事区間をう回する", "工事区間を迂回する"],
+  ["う回路を通る", "迂回路を通る"],
+]
+tests.pass = [
+  "使う回路を選ぶ",
+  "来週行う会議の資料",
+]
+
+[[rules]]
+id = "daho"
+origin = "hyogai"
+pattern = "だ捕"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "拿捕", reading = "だほ" },
+]
+not_followed_by = ["ま", "え", "わ", "手", "虜", "獲", "球", "殺", "虫"]
+exclude = ["まだ捕", "ただ捕"]
+note = "「拿」はつかまえる・取り押さえる意（康熙字典）。表外字のため交ぜ書きされるが「拿捕」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "康熙字典"]
+tests.hit = [
+  ["密漁船をだ捕する", "密漁船を拿捕する"],
+  ["船舶のだ捕が続く", "船舶の拿捕が続く"],
+]
+tests.pass = [
+  "犯人はまだ捕まらない",
+  "チームが選んだ捕手",
+]
+
+[[rules]]
+id = "roka"
+origin = "hyogai"
+pattern = "ろ過"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "濾過", reading = "ろか" },
+]
+not_followed_by = ["ぎ", "ご", "去", "剰", "酷", "大", "小", "半", "度", "程", "誤", "失", "敏", "密", "労"]
+exclude = ["後ろ過", "むしろ過", "いろいろ過"]
+note = "「濾」は水などをこす意。印刷標準字体は「濾」（表外漢字字体表）であり、「ろ過」は交ぜ書き。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["水をろ過して飲む", "水を濾過して飲む"],
+  ["ろ過装置を洗浄する", "濾過装置を洗浄する"],
+]
+tests.pass = [
+  "後ろ過ぎる位置に立つ",
+  "それはむしろ過剰だ",
+]
+
+[[rules]]
+id = "kaizan"
+origin = "hyogai"
+pattern = "改ざん"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "改竄", reading = "かいざん" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「竄」は隠れ潜む・手を入れてすり替える意（説文解字）。印刷標準字体「竄」を用いた「改竄」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["公文書を改ざんした", "公文書を改竄した"],
+  ["データの改ざんを防ぐ", "データの改竄を防ぐ"],
+]
+tests.pass = [
+  "公文書を改竄した",
+  "内容を改める",
+]
+
+[[rules]]
+id = "hatan"
+origin = "joyo2010"
+pattern = "破たん"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "破綻", reading = "はたん" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「綻」は縫い目がほころびる意（説文解字）。2010年改定常用漢字表に追加され、「破綻」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["財政が破たんする", "財政が破綻する"],
+  ["交渉の破たんを避ける", "交渉の破綻を避ける"],
+]
+tests.pass = [
+  "財政が破綻する",
+  "契約を破棄する",
+]
+
+[[rules]]
+id = "hibou"
+origin = "hyogai"
+pattern = "ひぼう"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "誹謗", reading = "ひぼう" },
+]
+note = "「誹」「謗」はいずれもそしる意（説文解字）。全仮名書きの「ひぼう」は「誹謗」と表記できる。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["他人をひぼうする", "他人を誹謗する"],
+  ["根拠のないひぼうを控える", "根拠のない誹謗を控える"],
+]
+tests.pass = [
+  "事実に基づき批判する",
+  "根拠のない誹謗をやめる",
+]
+
+[[rules]]
+id = "assen"
+origin = "hyogai"
+pattern = "あっせん"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "斡旋", reading = "あっせん" },
+]
+note = "「斡」はめぐらす・とりもつ意（説文解字）。表外字のため仮名書きされるが「斡旋」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["労使間のあっせんを行う", "労使間の斡旋を行う"],
+  ["就職をあっせんする", "就職を斡旋する"],
+]
+tests.pass = [
+  "委員が間を取り持つ",
+  "紛争の斡旋案を示す",
+]
+
+[[rules]]
+id = "chuucho"
+origin = "hyogai"
+pattern = "ちゅうちょ"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "躊躇", reading = "ちゅうちょ" },
+]
+note = "「躊」「躇」は立ち止まってためらう意（説文解字）。仮名書きの「ちゅうちょ」に対し「躊躇」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["決断をちゅうちょする", "決断を躊躇する"],
+  ["ちゅうちょなく踏み出す", "躊躇なく踏み出す"],
+]
+tests.pass = [
+  "決断をためらう",
+  "躊躇なく返答する",
+]
+
+[[rules]]
+id = "inpei"
+origin = "joyo2010"
+pattern = "いん蔽"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "隠蔽", reading = "いんぺい" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「蔽」は2010年改定常用漢字表に追加されており、「隠蔽」と全漢字で表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)"]
+tests.hit = [
+  ["不正をいん蔽する", "不正を隠蔽する"],
+  ["証拠のいん蔽を疑う", "証拠の隠蔽を疑う"],
+]
+tests.pass = [
+  "不正を隠蔽する",
+  "事実を隠す",
+]
+
+[[rules]]
+id = "inpei-kanji"
+origin = "joyo2010"
+pattern = "隠ぺい"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "隠蔽", reading = "いんぺい" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「蔽」はおおい隠す意（説文解字）。2010年改定常用漢字表に追加され、「隠蔽」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["事実を隠ぺいした", "事実を隠蔽した"],
+  ["情報隠ぺいの体質", "情報隠蔽の体質"],
+]
+tests.pass = [
+  "情報を隠蔽する",
+  "真相を明らかにする",
+]
+
+[[rules]]
+id = "shinchoku"
+origin = "joyo2010"
+pattern = "進ちょく"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "進捗", reading = "しんちょく" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「捗」ははかどる意。2010年改定常用漢字表で常用漢字に追加され、「進捗」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "康熙字典"]
+tests.hit = [
+  ["作業の進ちょくを確認する", "作業の進捗を確認する"],
+  ["進ちょく状況の報告", "進捗状況の報告"],
+]
+tests.pass = [
+  "作業の進捗を共有する",
+  "計画を順調に進める",
+]
+
+[[rules]]
+id = "hoten"
+origin = "joyo2010"
+pattern = "補てん"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "補塡", reading = "ほてん" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「塡」はうめる・ふさぐ意（説文解字）。2010年改定常用漢字表の通用字体は「塡」（U+5861）。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["赤字を補てんする", "赤字を補塡する"],
+  ["損失補てんの禁止", "損失補塡の禁止"],
+]
+tests.pass = [
+  "欠損を補塡する",
+  "不足分を補う",
+]
+
+[[rules]]
+id = "hibaku"
+origin = "hyogai"
+pattern = "被ばく"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "被曝", reading = "ひばく", gloss = "放射線・紫外線などにさらされること" },
+  { text = "被爆", reading = "ひばく", gloss = "爆撃・核兵器などの爆風や被害を受けること" },
+]
+note = "放射線等にさらされる「被曝」と爆撃を受ける「被爆」は字義が異なり、文脈に応じた選択を要する。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "常用漢字表(2010)"]
+tests.hit = [
+  ["放射線に被ばくする", "放射線に被曝する"],
+  ["被ばく線量を記録する", "被曝線量を記録する"],
+]
+tests.pass = [
+  "線量を計測する",
+  "過度の被曝を防ぐ",
+]
+
+[[rules]]
+id = "kenseki"
+origin = "hyogai"
+pattern = "けん責"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "譴責", reading = "けんせき" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+not_followed_by = ["任", "務", "め"]
+note = "「譴」はとがめ責める意（説文解字）。表外字のため「けん責」と開かれるが「譴責」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["けん責処分を受けた", "譴責処分を受けた"],
+  ["懲戒としてのけん責", "懲戒としての譴責"],
+]
+tests.pass = [
+  "譴責処分を科す",
+  "責任の所在を問う",
+]
+
+[[rules]]
+id = "netsuzou"
+origin = "hyogai"
+pattern = "ねつ造"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "捏造", reading = "ねつぞう" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「捏」はこねて形を作る意（康熙字典）。印刷標準字体「捏」を用いた「捏造」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "康熙字典"]
+tests.hit = [
+  ["資料をねつ造する", "資料を捏造する"],
+  ["事実のねつ造を許さない", "事実の捏造を許さない"],
+]
+tests.pass = [
+  "論文の捏造が発覚した",
+  "根拠を造作する",
+]
+
+[[rules]]
+id = "enzai"
+origin = "hyogai"
+pattern = "えん罪"
+fix = "safe"
+pos = "noun"
+suggestions = [
+  { text = "冤罪", reading = "えんざい" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「冤」は無実の罪を着せて押さえつける意（説文解字）。印刷標準字体「冤」による「冤罪」が本字。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["えん罪を防ぐ仕組み", "冤罪を防ぐ仕組み"],
+  ["えん罪の被害者", "冤罪の被害者"],
+]
+tests.pass = [
+  "冤罪の救済を求める",
+  "無罪が確定する",
+]
+
+[[rules]]
+id = "konpou"
+origin = "hyogai"
+pattern = "こん包"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "梱包", reading = "こんぽう" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+not_followed_by = ["む", "み", "め", "ま"]
+note = "「梱」は縛りまとめる意（広韻）。表外字のため「こん包」と開かれるが「梱包」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "康熙字典"]
+tests.hit = [
+  ["荷物をこん包する", "荷物を梱包する"],
+  ["こん包材を準備する", "梱包材を準備する"],
+]
+tests.pass = [
+  "だいこん包みを作る",
+  "精密機器を梱包する",
+]
+
+[[rules]]
+id = "fusshoku"
+origin = "joyo2010"
+pattern = "払しょく"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "払拭", reading = "ふっしょく" },
+]
+not_followed_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「拭」はぬぐい去る意（説文解字）。2010年改定常用漢字表に追加され、「払拭」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["不信感を払しょくする", "不信感を払拭する"],
+  ["懸念の払しょくに努める", "懸念の払拭に努める"],
+]
+tests.pass = [
+  "不安を払拭する",
+  "汚れを拭き取る",
+]
+
+[[rules]]
+id = "shisseki"
+origin = "joyo2010"
+pattern = "しっ責"
+fix = "safe"
+pos = "sahen"
+suggestions = [
+  { text = "𠮟責", reading = "しっせき" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+not_followed_by = ["任", "務", "め"]
+note = "「𠮟」（U+20B9F）は2010年改定常用漢字表の通用字体であり、「𠮟責」と表記できる。"
+note_status = "verified"
+sources = ["常用漢字表(2010)", "説文解字"]
+tests.hit = [
+  ["部下をしっ責する", "部下を𠮟責する"],
+  ["厳しいしっ責を受けた", "厳しい𠮟責を受けた"],
+]
+tests.pass = [
+  "部下を𠮟責する",
+  "職場の責任を果たす",
+]
+
+[[rules]]
+id = "gouman"
+origin = "hyogai"
+pattern = "ごう慢"
+fix = "safe"
+pos = "adj_na"
+suggestions = [
+  { text = "傲慢", reading = "ごうまん" },
+]
+not_preceded_by = ["っ", "ゃ", "ゅ", "ょ"]
+note = "「傲」はおごり高ぶる意（説文解字）。表外字のため「ごう慢」と書かれるが「傲慢」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "説文解字"]
+tests.hit = [
+  ["ごう慢な態度を改める", "傲慢な態度を改める"],
+  ["権力者のごう慢さ", "権力者の傲慢さ"],
+]
+tests.pass = [
+  "傲慢な振る舞いを戒める",
+  "謙虚な姿勢を保つ",
+]
+
+[[rules]]
+id = "waikyoku"
+origin = "hyogai"
+pattern = "わい曲"
+fix = "suggest"
+pos = "sahen"
+suggestions = [
+  { text = "歪曲", reading = "わいきょく" },
+]
+not_preceded_by = ["こ", "あ", "い", "祝", "怖", "弱", "柔"]
+exclude = ["こわい曲", "あわい曲"]
+note = "「歪」はゆがむ・ねじ曲げる意（広韻）。表外字のため交ぜ書きされるが「歪曲」が本字表記。"
+note_status = "verified"
+sources = ["表外漢字字体表(2000)", "康熙字典"]
+tests.hit = [
+  ["発言をわい曲する", "発言を歪曲する"],
+  ["歴史のわい曲を許さない", "歴史の歪曲を許さない"],
+]
+tests.pass = [
+  "少しこわい曲を聴く",
+  "お祝い曲を演奏する",
+]

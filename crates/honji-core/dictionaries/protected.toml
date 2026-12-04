@@ -1,0 +1,71 @@
+schema_version = 1
+
+[[entries]]
+pattern = "道路運送車両法"
+category = "law"
+note = "日本の法律の正式名称（昭和26年法律第185号）。"
+
+[[entries]]
+pattern = "弁護士法"
+category = "law"
+note = "日本の法律の正式名称（昭和24年法律第205号）。"
+
+[[entries]]
+pattern = "弁理士法"
+category = "law"
+note = "日本の法律の正式名称（平成12年法律第49号）。"
+
+[[entries]]
+pattern = "障害者基本法"
+category = "law"
+note = "日本の法律の正式名称（昭和45年法律第84号）。"
+
+[[entries]]
+pattern = "障害者総合支援法"
+category = "law"
+note = "障害者の日常生活及び社会生活を総合的に支援するための法律の通称。"
+
+[[entries]]
+pattern = "障害者虐待防止法"
+category = "law"
+note = "障害者虐待の防止、障害者の養護者に対する支援等に関する法律の通称。"
+
+[[entries]]
+pattern = "建築基準法"
+category = "law"
+note = "日本の法律の正式名称（昭和25年法律第201号）。"
+
+[[entries]]
+pattern = "国民健康保険法"
+category = "law"
+note = "日本の法律の正式名称（昭和33年法律第192号）。"
+
+[[entries]]
+pattern = "日本弁護士連合会"
+category = "organization"
+note = "弁護士法に基づく法定団体名。"
+
+[[entries]]
+pattern = "日本弁理士会"
+category = "organization"
+note = "弁理士法に基づく法定団体名。"
+
+[[entries]]
+pattern = "欠伸"
+category = "native_homograph"
+note = "あくび。「欠」本来の字義（大きく口を開けて息を吐く）であり「缺」ではない。"
+
+[[entries]]
+pattern = "欠缺"
+category = "native_homograph"
+note = "けんけつ。一字目の「欠」と二字目の「缺」を対にした慣用的熟語であり保護する。"
+
+[[entries]]
+pattern = "芸亭"
+category = "native_homograph"
+note = "うんてい。奈良時代の公開図書館の名で、香草「芸」本来の字義であり「藝」ではない。"
+
+[[entries]]
+pattern = "芸香"
+category = "native_homograph"
+note = "うんこう。ミカン科の香草「芸」の字義であり「藝」ではない。"

@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honji.dev/schemas/config.schema.json",
+  "title": "honji Configuration File (v1)",
+  "description": "Schema for honji.toml / JSON configuration matching Config in honji-core.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": ["integer", "null"],
+      "enum": [1, null],
+      "description": "Configuration schema version."
+    },
+    "profile": {
+      "oneOf": [
+        { "$ref": "#/$defs/Profile" },
+        { "type": "null" }
+      ],
+      "description": "Strictness preset profile."
+    },
+    "enabled_tiers": {
+      "type": ["array", "null"],
+      "items": {
+        "$ref": "#/$defs/Tier"
+      },
+      "uniqueItems": true,
+      "description": "Explicitly enabled rule tiers overriding profile defaults."
+    },
+    "glyph_profile": {
+      "$ref": "#/$defs/GlyphProfile",
+      "default": "standard"
+    },
+    "quote_policy": {
+      "$ref": "#/$defs/QuotePolicy",
+      "default": "skip"
+    },
+    "flavor": {
+      "$ref": "#/$defs/MarkdownFlavor",
+      "default": "gfm"
+    },
+    "heading_autofix": {
+      "type": ["boolean", "null"],
+      "description": "Allow automatic edits inside Markdown headings."
+    },
+    "disabled_rules": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
+      "uniqueItems": true
+    },
+    "ignore_patterns": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "extra_dictionaries": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "exclude_paths": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "severity": {
+      "$ref": "#/$defs/SeverityConfig"
+    }
+  },
+  "$defs": {
+    "Tier": {
+      "type": "string",
+      "enum": ["tier1", "tier2", "tier3"]
+    },
+    "Profile": {
+      "type": "string",
+      "enum": ["conservative", "standard", "purist"]
+    },
+    "GlyphProfile": {
+      "type": "string",
+      "enum": ["standard", "x0208"]
+    },
+    "QuotePolicy": {
+      "type": "string",
+      "enum": ["skip", "suggest", "check"]
+    },
+    "MarkdownFlavor": {
+      "type": "string",
+      "enum": ["commonmark", "gfm", "obsidian"]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": ["hint", "info", "warning", "error"]
+    },
+    "SeverityConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tier1": {
+          "$ref": "#/$defs/Severity",
+          "default": "warning"
+        },
+        "tier2": {
+          "$ref": "#/$defs/Severity",
+          "default": "info"
+        },
+        "tier3": {
+          "$ref": "#/$defs/Severity",
+          "default": "hint"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honji.dev/schemas/diagnostics.v1.schema.json",
+  "title": "honji CLI JSON Diagnostics Output (v1)",
+  "description": "Machine-readable JSON output contract emitted by `honji check --format json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "toolVersion",
+    "dictionaryVersion",
+    "summary",
+    "diagnostics",
+    "errors"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "toolVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dictionaryVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DiagnosticItem"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ErrorItem"
+      }
+    }
+  },
+  "$defs": {
+    "Summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filesScanned",
+        "filesModified",
+        "fixesApplied",
+        "diagnosticsCount",
+        "errorsCount"
+      ],
+      "properties": {
+        "filesScanned": { "type": "integer", "minimum": 0 },
+        "filesModified": { "type": "integer", "minimum": 0 },
+        "fixesApplied": { "type": "integer", "minimum": 0 },
+        "diagnosticsCount": { "type": "integer", "minimum": 0 },
+        "errorsCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ByteRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "reading": { "type": ["string", "null"] },
+        "readings": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "gloss": { "type": ["string", "null"] }
+      }
+    },
+    "DiagnosticItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "ruleId",
+        "tier",
+        "origin",
+        "severity",
+        "fix",
+        "pattern",
+        "suggestions",
+        "note",
+        "byteRange",
+        "line",
+        "column",
+        "endLine",
+        "endColumn"
+      ],
+      "properties": {
+        "path": { "type": "string" },
+        "ruleId": { "type": "string" },
+        "tier": {
+          "type": "string",
+          "enum": ["tier1", "tier2", "tier3"]
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "joyo2010",
+            "hyogai",
+            "kakikae1956",
+            "toyo_merger_multi",
+            "toyo_merger_1to1",
+            "custom"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["hint", "info", "warning", "error"]
+        },
+        "fix": {
+          "type": "string",
+          "enum": ["safe", "unsafe", "suggest"]
+        },
+        "pattern": { "type": "string" },
+        "suggestions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Suggestion" }
+        },
+        "note": { "type": ["string", "null"] },
+        "byteRange": { "$ref": "#/$defs/ByteRange" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "endColumn": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ErrorItem": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["message"],
+      "properties": {
+        "path": { "type": ["string", "null"] },
+        "code": { "type": ["string", "null"] },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

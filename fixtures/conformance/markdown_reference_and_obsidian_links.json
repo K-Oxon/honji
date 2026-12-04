@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "name": "markdown_reference_and_obsidian_links",
+  "description": "Exclusion of Markdown link destinations, reference definitions, code spans, autolinks, Obsidian wikilinks/embeds/frontmatter, and quote_policy handling.",
+  "cases": [
+    {
+      "id": "reference-link-text-vs-definition",
+      "description": "Prose link text [改ざんについて] is checked, whereas reference definition URL and title are excluded.",
+      "format": "markdown",
+      "flavor": "commonmark",
+      "profile": "conservative",
+      "input": "[改ざんについて][ref]\n\n[ref]: https://example.com/改ざん \"改ざんの定義\"",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 1, "end": 10 }, "suggestions": ["改竄"] }
+      ]
+    },
+    {
+      "id": "code-span-and-bos-boundary",
+      "description": "Inline code `foo` is excluded and creates an editable-region @bos boundary before 改ざん ([5, 14)).",
+      "format": "markdown",
+      "flavor": "gfm",
+      "profile": "conservative",
+      "input": "`foo`改ざん",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 5, "end": 14 }, "suggestions": ["改竄"] }
+      ]
+    },
+    {
+      "id": "autolink-excluded",
+      "description": "Markdown autolinks and fenced code blocks are excluded from checking.",
+      "format": "markdown",
+      "flavor": "gfm",
+      "profile": "conservative",
+      "input": "<https://example.com/改ざん>\n\n```text\n改ざん\n```\n",
+      "expected_diagnostics": []
+    },
+    {
+      "id": "obsidian-wikilink-embed-and-frontmatter",
+      "description": "Obsidian YAML frontmatter, wikilinks [[...]], and embeds ![[...]] are excluded; body prose is checked.",
+      "format": "markdown",
+      "flavor": "obsidian",
+      "profile": "conservative",
+      "input": "---\ntitle: 改ざん\n---\n\n本文で改ざんを防ぐ。\n[[改ざん]]\n![[改ざん.md]]\n",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 35, "end": 44 }, "suggestions": ["改竄"] }
+      ]
+    },
+    {
+      "id": "blockquote-policy-skip",
+      "description": "Default quote_policy = \"skip\" ignores blockquotes while checking body prose.",
+      "format": "markdown",
+      "flavor": "gfm",
+      "profile": "conservative",
+      "quote_policy": "skip",
+      "input": "> 引用内の改ざん\n\n本文の改ざん",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 34, "end": 43 }, "suggestions": ["改竄"] }
+      ]
+    },
+    {
+      "id": "blockquote-policy-suggest-suppresses-autofix",
+      "description": "quote_policy = \"suggest\" emits diagnostics inside blockquotes with allow_autofix = false while fixing body prose.",
+      "format": "markdown",
+      "flavor": "gfm",
+      "profile": "conservative",
+      "quote_policy": "suggest",
+      "fix_mode": "safe_only",
+      "input": "> 引用内の改ざん\n\n本文の改ざん",
+      "expected_diagnostics": [
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 14, "end": 23 }, "allow_autofix": false, "suggestions": ["改竄"] },
+        { "rule_id": "kaizan", "pattern": "改ざん", "span": { "start": 34, "end": 43 }, "allow_autofix": true, "suggestions": ["改竄"] }
+      ],
+      "expected_fix": {
+        "text": "> 引用内の改ざん\n\n本文の改竄",
+        "edits_applied": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "name": "utf16_surrogate_crlf_bom",
+  "description": "UTF-8 BOM and CRLF preservation, non-BMP UTF-8 byte vs. UTF-16 code-unit span accuracy, and unpaired UTF-16 surrogate rejection.",
+  "cases": [
+    {
+      "id": "bom-and-crlf-preserved",
+      "description": "UTF-8 BOM (3 bytes) and CRLF line endings remain untouched after safe autofix.",
+      "format": "plain",
+      "profile": "conservative",
+      "fix_mode": "safe_only",
+      "input": "\ufeff1行目\r\n改ざんがある\r\n",
+      "expected_diagnostics": [
+        {
+          "rule_id": "kaizan",
+          "pattern": "改ざん",
+          "span": { "start": 12, "end": 21 },
+          "utf16_span": { "start": 6, "end": 9 },
+          "suggestions": ["改竄"]
+        }
+      ],
+      "expected_fix": {
+        "text": "\ufeff1行目\r\n改竄がある\r\n",
+        "edits_applied": 1
+      }
+    },
+    {
+      "id": "non-bmp-prefix-offset",
+      "description": "4-byte UTF-8 emoji 🔍 (2 UTF-16 code units) before match maps accurately to UTF-8 [4, 13) and UTF-16 [2, 5).",
+      "format": "plain",
+      "profile": "conservative",
+      "fix_mode": "safe_only",
+      "input": "🔍改ざん",
+      "expected_diagnostics": [
+        {
+          "rule_id": "kaizan",
+          "pattern": "改ざん",
+          "span": { "start": 4, "end": 13 },
+          "utf16_span": { "start": 2, "end": 5 },
+          "suggestions": ["改竄"]
+        }
+      ],
+      "expected_fix": {
+        "text": "🔍改竄",
+        "edits_applied": 1
+      }
+    },
+    {
+      "id": "non-bmp-replacement-joyo2010",
+      "description": "Safe replacement to non-BMP 2010 Joyo Kanji 𠮟 (U+20B9F, 4 UTF-8 bytes / 2 UTF-16 code units).",
+      "format": "plain",
+      "profile": "conservative",
+      "fix_mode": "safe_only",
+      "input": "しっ責する",
+      "expected_diagnostics": [
+        {
+          "rule_id": "shisseki",
+          "pattern": "しっ責",
+          "span": { "start": 0, "end": 9 },
+          "utf16_span": { "start": 0, "end": 3 },
+          "suggestions": ["𠮟責"]
+        }
+      ],
+      "expected_fix": {
+        "text": "𠮟責する",
+        "edits_applied": 1
+      }
+    },
+    {
+      "id": "unpaired-high-surrogate-error",
+      "description": "Unpaired UTF-16 high surrogate at index 0 must fail with InvalidUtf16 { index: 0 }.",
+      "utf16_units": [55296, 65],
+      "expected_error": {
+        "kind": "InvalidUtf16",
+        "index": 0
+      }
+    },
+    {
+      "id": "unpaired-low-surrogate-error",
+      "description": "Unpaired UTF-16 low surrogate at index 1 must fail with InvalidUtf16 { index: 1 }.",
+      "utf16_units": [65, 56320],
+      "expected_error": {
+        "kind": "InvalidUtf16",
+        "index": 1
+      }
+    }
+  ]
+}

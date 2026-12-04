@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honji.dev/schemas/dictionary.schema.json",
+  "title": "honji Dictionary File (v1)",
+  "description": "Schema for built-in and user extra_dictionaries files matching DictionaryFile in honji-core.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "meta"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Dictionary schema version."
+    },
+    "meta": {
+      "$ref": "#/$defs/DictionaryMeta"
+    },
+    "rules": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Rule"
+      }
+    },
+    "deprecated": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DeprecatedRule"
+      }
+    }
+  },
+  "$defs": {
+    "Tier": {
+      "type": "string",
+      "enum": ["tier1", "tier2", "tier3"]
+    },
+    "Origin": {
+      "type": "string",
+      "enum": [
+        "joyo2010",
+        "hyogai",
+        "kakikae1956",
+        "toyo_merger_multi",
+        "toyo_merger_1to1",
+        "custom"
+      ]
+    },
+    "FixSafety": {
+      "type": "string",
+      "enum": ["safe", "unsafe", "suggest"]
+    },
+    "PosTag": {
+      "type": "string",
+      "enum": ["noun", "sahen", "adj_na", "verb", "phrase"]
+    },
+    "VerbConj": {
+      "type": "string",
+      "enum": [
+        "ichidan",
+        "godan_ka",
+        "godan_ga",
+        "godan_sa",
+        "godan_ta",
+        "godan_na",
+        "godan_ba",
+        "godan_ma",
+        "godan_ra",
+        "godan_wa",
+        "sahen_suru",
+        "zahen"
+      ]
+    },
+    "NoteStatus": {
+      "type": "string",
+      "enum": ["verified", "draft"]
+    },
+    "DictionaryMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "description"],
+      "properties": {
+        "tier": {
+          "$ref": "#/$defs/Tier"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dictionary_version": {
+          "type": ["string", "null"],
+          "minLength": 1
+        }
+      }
+    },
+    "Suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reading": {
+          "type": ["string", "null"],
+          "pattern": "^[ぁ-んー]+$"
+        },
+        "readings": {
+          "type": ["array", "null"],
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[ぁ-んー]+$"
+          }
+        },
+        "gloss": {
+          "type": ["string", "null"],
+          "minLength": 1
+        }
+      }
+    },
+    "RuleTests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hit": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "string", "minLength": 1 },
+              { "type": "string", "minLength": 1 }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "pass": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "origin",
+        "pattern",
+        "fix",
+        "pos",
+        "suggestions",
+        "note",
+        "note_status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "origin": {
+          "$ref": "#/$defs/Origin"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "$ref": "#/$defs/FixSafety"
+        },
+        "pos": {
+          "$ref": "#/$defs/PosTag"
+        },
+        "conj": {
+          "oneOf": [
+            { "$ref": "#/$defs/VerbConj" },
+            { "type": "null" }
+          ]
+        },
+        "suggestions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        },
+        "preceded_by": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "not_preceded_by": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "followed_by": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "not_followed_by": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "exclude": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\r\\n\\t]+$"
+        },
+        "note_status": {
+          "$ref": "#/$defs/NoteStatus"
+        },
+        "sources": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "tests": {
+          "$ref": "#/$defs/RuleTests"
+        }
+      },
+      "if": {
+        "properties": {
+          "pos": { "const": "verb" }
+        }
+      },
+      "then": {
+        "required": ["conj"],
+        "properties": {
+          "conj": { "$ref": "#/$defs/VerbConj" }
+        }
+      }
+    },
+    "DeprecatedRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reason", "deprecated_since"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "replaced_by": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deprecated_since": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

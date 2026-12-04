@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "name": "overlapping_ignore_abcd",
+  "description": "Suppression of rule matches overlapping ignore_patterns or built-in protected terms, without suppressing adjacent non-overlapping matches.",
+  "cases": [
+    {
+      "id": "abcd-overlap-all",
+      "description": "Ignoring BC ([1, 3)) suppresses AB ([0, 2)), CD ([2, 4)), and ABCD ([0, 4)).",
+      "format": "plain",
+      "profile": "standard",
+      "ignore_patterns": ["BC"],
+      "extra_rules": [
+        { "id": "test-ab", "pattern": "AB", "replacement": "XY", "fix": "safe" },
+        { "id": "test-cd", "pattern": "CD", "replacement": "ZW", "fix": "safe" },
+        { "id": "test-abcd", "pattern": "ABCD", "replacement": "XYZW", "fix": "safe" }
+      ],
+      "input": "ABCD",
+      "expected_diagnostics": []
+    },
+    {
+      "id": "abcd-adjacent-non-overlapping",
+      "description": "Ignoring BC ([1, 3)) keeps adjacent non-overlapping match A ([0, 1)) and D ([3, 4)), while suppressing AB ([0, 2)).",
+      "format": "plain",
+      "profile": "standard",
+      "ignore_patterns": ["BC"],
+      "extra_rules": [
+        { "id": "test-a", "pattern": "A", "replacement": "X", "fix": "safe" },
+        { "id": "test-ab", "pattern": "AB", "replacement": "XY", "fix": "safe" },
+        { "id": "test-d", "pattern": "D", "replacement": "W", "fix": "safe" }
+      ],
+      "input": "ABCD",
+      "expected_diagnostics": [
+        { "rule_id": "test-a", "pattern": "A", "span": { "start": 0, "end": 1 }, "suggestions": ["X"] },
+        { "rule_id": "test-d", "pattern": "D", "span": { "start": 3, "end": 4 }, "suggestions": ["W"] }
+      ]
+    },
+    {
+      "id": "protected-law-overlap",
+      "description": "Built-in protected term 道路運送車両法 ([0, 21)) suppresses tier2 rule 車両 ([12, 18)).",
+      "format": "plain",
+      "profile": "standard",
+      "input": "道路運送車両法改正",
+      "expected_diagnostics": []
+    },
+    {
+      "id": "unprotected-law-prefix",
+      "description": "Without full protected term 道路運送車両法, tier2 rule 車両 ([0, 6)) is diagnosed.",
+      "format": "plain",
+      "profile": "standard",
+      "input": "車両法改正",
+      "expected_diagnostics": [
+        { "rule_id": "sharyou", "pattern": "車両", "span": { "start": 0, "end": 6 }, "suggestions": ["車輛"] }
+      ]
+    },
+    {
+      "id": "ignore-pattern-partial-sentence",
+      "description": "ignore_patterns = [\"編集長\"] suppresses first 編集 ([0, 6)) while still diagnosing second 編集 ([12, 18)).",
+      "format": "plain",
+      "profile": "standard",
+      "ignore_patterns": ["編集長"],
+      "input": "編集長と編集者",
+      "expected_diagnostics": [
+        { "rule_id": "henshu", "pattern": "編集", "span": { "start": 12, "end": 18 }, "suggestions": ["編輯"] }
+      ]
+    }
+  ]
+}
