@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Test, Clippy, WASM Check, Dictionary & Self-Lint
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Run Clippy
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: Check honji-wasm for wasm32-unknown-unknown
+        run: cargo check -p honji-wasm --no-default-features --target wasm32-unknown-unknown
+
+      - name: Validate built-in dictionaries
+        run: cargo run -p honji-cli -- dict validate
+
+      - name: Self-lint README.md with purist profile
+        run: cargo run -p honji-cli -- check --profile purist README.md

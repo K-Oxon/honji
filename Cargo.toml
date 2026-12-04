@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/honji-core",
+    "crates/honji-cli",
+    "crates/honji-wasm",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/K-Oxon/honji"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+strip = true
