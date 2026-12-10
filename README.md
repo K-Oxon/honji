@@ -114,7 +114,7 @@ cat draft.md | honji check --fix - --stdin-filename draft.md
 
 * `0`: 検査が完了し、`--fail-on`（既定 `hint`）以上の指摘がない状態（`--fix` 時は残存指摘なし、`--diff` 時は適用可能な差分なし）。
 * `1`: `--fail-on` 以上の指摘が残存している状態（`--fix` 適用後に `suggest` や未指定の `unsafe` 指摘が残った場合、および `--diff` 時に適用可能な差分がある場合を含む）。
-* `2`: コマンド引数エラー、設定・辞書エラー、I/O エラー、信頼境界違反、非冪等修正の検出などの実行時エラー。
+* `2`: コマンド引数エラー、設定・辞書エラー、I/O エラー、安全上の制約違反、非冪等修正の検出などの実行時エラー。
 
 ### ルールの参照・辞書検証
 
@@ -136,55 +136,6 @@ honji dict validate
 * `json`: [`schemas/diagnostics.v1.schema.json`](./schemas/diagnostics.v1.schema.json) に準拠した決定論的 JSON を出力します。
 * `github`: GitHub Actions ワークフローコマンドを出力します。
 * `sarif`: SARIF 2.1.0 形式を出力します（GitHub Code Scanning 連携用）。
-
----
-
-## 設定ファイル（`honji.toml`）と信頼境界
-
-検査対象パスから親階層へ辿り、`.git`（ディレクトリまたはファイル）が存在する最寄りのディレクトリを**ワークスペース境界（ルート）**とします（Git 管理外の場合は対象パスが属するディレクトリを境界とします）。境界内で最初に見つかった `honji.toml` を読み込みます。`--config <PATH>` を指定した場合は自動探索を停止してその設定を適用します。設定項目全体のスキーマは [`schemas/config.schema.json`](./schemas/config.schema.json) を参照してください。
-
-```toml
-schema_version = 1
-
-profile = "conservative"        # "conservative" | "standard" | "purist"
-glyph_profile = "standard"      # "standard" | "x0208"
-quote_policy = "skip"           # "skip" | "suggest" | "check"（Markdown 引用行の扱い）
-flavor = "gfm"                  # "commonmark" | "gfm" | "obsidian"
-
-disabled_rules = ["henshu"]
-ignore_patterns = ["社内固有語"]
-extra_dictionaries = ["./dictionaries/team_rules.toml"]
-exclude_paths = ["vendor/**", "archive/**"]
-
-[severity]
-tier1 = "warning"
-tier2 = "info"
-tier3 = "hint"
-```
-
-### 追加辞書（`extra_dictionaries`）のスキーマ
-
-プロジェクト固有の追加辞書（TOML／JSON）は [`schemas/dictionary.schema.json`](./schemas/dictionary.schema.json) に準拠します。文脈ガードのうち、`not_followed_by` は `pattern` 直後の先頭文字列または文字種クラス（`@kanji`、`@hiragana`、`@katakana`、`@ascii`、`@punct`、`@space`、`@bos`、`@eos`）で前方一致判定を行い、`exclude` は `pattern` を部分文字列として含む除外語句全体（例: `"短編集"`）と重なる一致を抑止します。
-
-### インライン抑止コメント
-
-Markdown またはプレーンテキスト内で、特定箇所の指摘を抑止できます。
-
-```markdown
-<!-- honji-disable-next-line kison -->
-この行の `き損` は原文資料の表記のまま残します。
-
-<!-- honji-disable -->
-この区間では指摘をすべて抑止します。
-<!-- honji-enable -->
-```
-
-### 信頼境界（Untrusted Repository 対策）
-
-* プロジェクト内の `honji.toml` から自動読み込みされた `extra_dictionaries` は、**既定で診断専用**となり、`honji check --fix` や LSP の一括修正では書き換えを実行しません。
-* 追加辞書の自動修正を有効にするには、実行側で明示的に `--trust-extra-dictionaries` を指定する必要があります（`honji.toml` 側から信頼フラグを付与することはできません）。
-* 自動探索された `honji.toml` からは、ワークスペース境界外へのパス参照（`..` による脱出やシンボリックリンク越え）を拒否します。また、シンボリックリンクやハードリンクに対する `--fix` も安全のため拒否します。
-* CI の必須ゲートでは、PR 内の `honji.toml` 改変による規則無効化を防ぐため、`--config .github/honji.ci.toml` のように保護された設定ファイルを明示指定する運用を推奨します。
 
 ---
 
@@ -348,6 +299,56 @@ module.exports = {
   }
 }
 ```
+
+---
+
+## 設定ファイル（`honji.toml`）
+
+検査対象パスから親階層へ辿り、`.git`（ディレクトリまたはファイル）が存在する最寄りのディレクトリを**ワークスペース境界（ルート）**とします（Git 管理外の場合は対象パスが属するディレクトリを境界とします）。境界内で最初に見つかった `honji.toml` を読み込みます。`--config <PATH>` を指定した場合は自動探索を停止してその設定を適用します。設定項目全体のスキーマは [`schemas/config.schema.json`](./schemas/config.schema.json) を参照してください。
+
+```toml
+schema_version = 1
+
+profile = "conservative"        # "conservative" | "standard" | "purist"
+glyph_profile = "standard"      # "standard" | "x0208"
+quote_policy = "skip"           # "skip" | "suggest" | "check"（Markdown 引用行の扱い）
+flavor = "gfm"                  # "commonmark" | "gfm" | "obsidian"
+
+disabled_rules = ["henshu"]
+ignore_patterns = ["社内固有語"]
+extra_dictionaries = ["./dictionaries/team_rules.toml"]
+exclude_paths = ["vendor/**", "archive/**"]
+
+[severity]
+tier1 = "warning"
+tier2 = "info"
+tier3 = "hint"
+```
+
+### 追加辞書（`extra_dictionaries`）のスキーマ
+
+プロジェクト固有の追加辞書（TOML／JSON）は [`schemas/dictionary.schema.json`](./schemas/dictionary.schema.json) に準拠します。文脈ガードのうち、`not_followed_by` は `pattern` 直後の先頭文字列または文字種クラス（`@kanji`、`@hiragana`、`@katakana`、`@ascii`、`@punct`、`@space`、`@bos`、`@eos`）で前方一致判定を行い、`exclude` は `pattern` を部分文字列として含む除外語句全体（例: `"短編集"`）と重なる一致を抑止します。
+
+### インライン抑止コメント
+
+Markdown またはプレーンテキスト内で、特定箇所の指摘を抑止できます。
+
+```markdown
+<!-- honji-disable-next-line kison -->
+この行の `き損` は原文資料の表記のまま残します。
+
+<!-- honji-disable -->
+この区間では指摘をすべて抑止します。
+<!-- honji-enable -->
+```
+
+### 安全上の制約
+
+他者が管理するリポジトリを clone してエディタで開いたり `honji check --fix` を実行したりしても、仕込まれた設定やリンクによって意図しない書きかえが起きないよう、既定で次の制約を設けています。
+
+* **追加辞書での自動修正は既定で無効**: `honji.toml` から自動読み込みされた `extra_dictionaries` は指摘のみを行います。手元の信頼できるプロジェクトで追加辞書の自動修正も有効にしたい場合は、実行時に `--trust-extra-dictionaries` を明示してください。
+* **プロジェクト外への参照・リンク経由の書きかえを拒否**: 自動探索された `honji.toml` からプロジェクト外（`..` 等）の辞書を参照すること、およびシンボリックリンク・ハードリンク先を `--fix` で上書きすることはできません。
+* **CI で設定を固定したい場合**: プルリクエスト内で `honji.toml` が変更されても検査基準が変わらないよう、`--config .github/honji.ci.toml` のように設定ファイルを明示指定できます。
 
 ---
 
