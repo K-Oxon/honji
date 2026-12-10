@@ -62,9 +62,13 @@ fn run_honji(cwd: &Path, args: &[&str], stdin_bytes: Option<&[u8]>) -> Output {
     let mut child = cmd.spawn().expect("failed to spawn honji binary");
     if let Some(input) = stdin_bytes {
         let mut stdin = child.stdin.take().expect("stdin handle missing");
-        stdin
-            .write_all(input)
-            .expect("failed to write stdin to honji");
+        if let Err(err) = stdin.write_all(input) {
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "failed to write stdin to honji: {err}"
+            );
+        }
     }
 
     child

@@ -21,7 +21,7 @@ jobs:
       - name: Verify tag matches workspace version
         shell: bash
         run: |
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml | head -n 1)
+          version=$(awk '/^\[workspace\.package\]/{s=1;next} /^\[/{s=0} s && /^version = "/{sub(/^version = "/,""); sub(/".*$/,""); print; exit}' Cargo.toml)
           if [ -z "$version" ]; then
             echo "::error::Could not extract workspace.package.version from Cargo.toml"
             exit 1
@@ -143,6 +143,7 @@ jobs:
             prerelease_flag+=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
             "${prerelease_flag[@]}"
