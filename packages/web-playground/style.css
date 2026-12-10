@@ -54,18 +54,6 @@ textarea {
   font-family: var(--font-mono);
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .shell {
   max-width: 1240px;
   min-height: 100vh;
@@ -168,23 +156,54 @@ textarea {
   border-bottom-color: var(--shu);
 }
 
-.text-btn-shu {
-  color: var(--shu);
-  font-weight: 600;
-}
-
-.text-btn-shu:hover:not(:disabled) {
-  color: var(--shu-deep);
-}
-
 .text-btn:disabled {
   color: var(--ink-faint);
   opacity: 0.55;
   cursor: default;
 }
 
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--shu);
+  background: var(--shu-wash);
+}
+
+.icon-btn.is-copied {
+  color: var(--shu);
+}
+
+.icon-btn:disabled {
+  color: var(--ink-faint);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.icon-btn .icon-check,
+.icon-btn.is-copied .icon-copy {
+  display: none;
+}
+
+.icon-btn.is-copied .icon-check {
+  display: block;
+}
+
 .text-tab:focus-visible,
 .text-btn:focus-visible,
+.icon-btn:focus-visible,
 .pop-select:focus-visible,
 .diag-pop-close:focus-visible,
 .diag-candidate-btn:focus-visible,
@@ -221,19 +240,15 @@ textarea {
   overflow-x: auto;
 }
 
-/* 見開き二頁（水平時） / 上下配置（縦組み時） */
+/* 見開き二頁 */
 .spread {
   flex: 1 1 auto;
-  min-height: 0;
+  height: calc(100vh - 108px);
+  min-height: 460px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
   background: var(--sheet);
   border: 1px solid var(--rule-strong);
-}
-
-.spread[data-direction="vertical"] {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1px minmax(420px, 1fr);
 }
 
 .gutter {
@@ -245,15 +260,12 @@ textarea {
   );
 }
 
-.spread[data-direction="vertical"] .gutter {
-  background: var(--rule);
-}
-
 .folio {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
 }
 
 .folio-head {
@@ -282,6 +294,11 @@ textarea {
   letter-spacing: 0.08em;
 }
 
+.folio-title-muted {
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
 .folio-meta {
   font-size: 0.78rem;
   color: var(--ink-faint);
@@ -290,8 +307,7 @@ textarea {
 
 /* ベタ組（palt 無効）＋厳格禁則 */
 .manuscript-input,
-.proof-canvas,
-.fixed-canvas {
+.proof-canvas {
   font-family: var(--font-mincho);
   font-feature-settings: "palt" 0;
   line-break: strict;
@@ -302,7 +318,8 @@ textarea {
 .manuscript-input {
   flex: 1 1 auto;
   width: 100%;
-  min-height: 460px;
+  height: 100%;
+  min-height: 0;
   padding: 1.5rem 1.6rem 2rem;
   border: 0;
   resize: none;
@@ -313,35 +330,19 @@ textarea {
   outline: none;
 }
 
-.spread[data-direction="vertical"] .manuscript-input {
-  min-height: 132px;
-  max-height: 200px;
-  padding: 0.9rem 1.35rem;
-  line-height: 1.8;
-}
-
 .manuscript-input::placeholder {
   color: var(--ink-faint);
 }
 
 .folio-surface {
   flex: 1 1 auto;
-  min-height: 460px;
+  min-height: 0;
+  height: 100%;
   overflow: auto;
   background: var(--sheet);
 }
 
-.folio-surface[data-direction="vertical"] {
-  min-height: 420px;
-  max-height: 62vh;
-  overflow-x: auto;
-  overflow-y: hidden;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.proof-canvas,
-.fixed-canvas {
+.proof-canvas {
   margin: 0;
   padding: 1.65rem 1.75rem 2.25rem;
   font-size: 1.05rem;
@@ -352,14 +353,71 @@ textarea {
   min-height: 100%;
 }
 
-.folio-surface[data-direction="vertical"] .proof-canvas,
-.folio-surface[data-direction="vertical"] .fixed-canvas {
+/* 全面縦書き（ヘッダー以外は原稿・見出し・適用後すべて縦書き・右から左へ流れる配置） */
+.spread[data-direction="vertical"] .folio-input {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.spread[data-direction="vertical"] .gutter {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.spread[data-direction="vertical"] .folio-output {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.spread[data-direction="vertical"] .folio {
+  flex-direction: row-reverse;
+}
+
+.spread[data-direction="vertical"] .folio-head {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  border-bottom: 0;
+  border-left: 1px solid var(--rule);
+  padding: 1.1rem 0.55rem;
+}
+
+.spread[data-direction="vertical"] .folio-head .text-btn {
+  padding: 0.25rem 0.1rem;
+  border-bottom: 0;
+  border-left: 1px solid transparent;
+}
+
+.spread[data-direction="vertical"] .folio-head .icon-btn {
+  writing-mode: horizontal-tb;
+}
+
+.spread[data-direction="vertical"] .manuscript-input {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  width: 100%;
+  height: 100%;
+  padding: 1.65rem 1.75rem;
+  line-height: 2.05;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.folio-surface[data-direction="vertical"] {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: block;
+}
+
+.folio-surface[data-direction="vertical"] .proof-canvas {
   writing-mode: vertical-rl;
   text-orientation: mixed;
   line-height: 2.25;
-  padding: 1.75rem 2.25rem;
+  padding: 1.65rem 1.75rem;
   height: 100%;
-  min-height: 390px;
+  width: max-content;
   min-width: 100%;
 }
 
@@ -439,7 +497,7 @@ textarea {
   font-family: var(--font-mono);
 }
 
-/* 小窓・付箋ポップオーバー */
+/* 小窓・付箋ポップオーバー（解説は読みやすい横書きを維持） */
 .popover {
   position: absolute;
   top: calc(100% + 0.45rem);
@@ -449,6 +507,7 @@ textarea {
   border: 1px solid var(--rule-strong);
   box-shadow: 0 6px 20px rgba(28, 26, 23, 0.09);
   padding: 0.65rem 0.8rem;
+  writing-mode: horizontal-tb;
 }
 
 .popover[hidden] {
@@ -531,6 +590,7 @@ textarea {
   background: var(--sheet);
   border: 1px solid var(--rule-strong);
   border-top: 2px solid var(--shu);
+  writing-mode: horizontal-tb;
 }
 
 .diag-pop-head {
@@ -685,8 +745,17 @@ textarea {
   }
 
   .spread {
+    height: auto;
+    min-height: 0;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1px auto;
+  }
+
+  .spread[data-direction="vertical"] .folio-input,
+  .spread[data-direction="vertical"] .gutter,
+  .spread[data-direction="vertical"] .folio-output {
+    grid-column: 1;
+    grid-row: auto;
   }
 
   .gutter {
@@ -698,13 +767,17 @@ textarea {
     min-height: 240px;
   }
 
+  .spread[data-direction="vertical"] .folio {
+    height: 42vh;
+    min-height: 260px;
+  }
+
   .folio-head {
     padding: 0.5rem 0.9rem;
   }
 
   .manuscript-input,
-  .proof-canvas,
-  .fixed-canvas {
+  .proof-canvas {
     padding: 1.1rem 1rem 1.5rem;
   }
 }

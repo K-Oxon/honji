@@ -34,6 +34,8 @@ const PRESETS = [
       "本文中の改ざんや編集は検知されるが、`改ざん` のようなコード片や",
       "https://example.com/編集 や [改ざん][] の参照リンクは書き換えない。",
       "",
+      "[改ざん]: https://example.com/kaizan",
+      "",
       "<!-- honji-disable-next-line -->",
       "この行の改ざんは制御コメントにより保護される。",
       "",
@@ -83,13 +85,9 @@ const els = {
   clearBtn: document.getElementById("clear-btn"),
 
   diagnosticSummary: document.getElementById("diagnostic-summary"),
-  tabProof: document.getElementById("tab-proof"),
-  tabFixed: document.getElementById("tab-fixed"),
   copyFixedBtn: document.getElementById("copy-fixed-btn"),
-  applyToInputBtn: document.getElementById("apply-to-input-btn"),
   previewContainer: document.getElementById("preview-container"),
   proofView: document.getElementById("proof-view"),
-  fixedView: document.getElementById("fixed-view"),
   versionMeta: document.getElementById("version-meta"),
 
   diagPopover: document.getElementById("diag-popover"),
@@ -107,7 +105,6 @@ const state = {
   glyphProfile: els.glyphSelect.value,
   format: els.formatSelect.value,
   unsafeFixes: els.unsafeFixesToggle.checked,
-  viewMode: "proof",
   direction: "horizontal",
   activePresetId: PRESETS[0].id,
   selectedDiagIndex: null,
@@ -115,6 +112,7 @@ const state = {
   lastFixedText: "",
   isComposing: false,
   debounceTimer: null,
+  copyFeedbackTimer: null,
 };
 
 function showBanner(title, detail, hint = "") {
@@ -298,21 +296,6 @@ function setProfile(profile) {
   }
 }
 
-function setViewMode(mode) {
-  state.viewMode = mode;
-  const isProof = mode === "proof";
-  els.tabProof.classList.toggle("is-active", isProof);
-  els.tabProof.setAttribute("aria-selected", String(isProof));
-  els.tabFixed.classList.toggle("is-active", !isProof);
-  els.tabFixed.setAttribute("aria-selected", String(!isProof));
-
-  els.proofView.hidden = !isProof;
-  els.fixedView.hidden = isProof;
-  if (!isProof) {
-    closeDiagPopover();
-  }
-}
-
 function setDirection(dir) {
   state.direction = dir;
   const isHorizontal = dir === "horizontal";
@@ -383,7 +366,7 @@ function renderProofView(text, diagnostics) {
   if (!text) {
     const placeholder = document.createElement("span");
     placeholder.className = "proof-empty";
-    placeholder.textContent = "左頁へ文章を入力すると、ここに朱入れが表示されます。";
+    placeholder.textContent = "文章を入力すると、ここに honji の適用結果が表示されます。";
     els.proofView.appendChild(placeholder);
     return;
   }
@@ -431,11 +414,9 @@ function runAnalysis() {
 
   if (!state.linter) {
     renderProofView(text, []);
-    els.fixedView.textContent = text;
     state.lastFixedText = text;
     els.diagnosticSummary.textContent = "待機中";
     els.copyFixedBtn.disabled = text.length === 0;
-    els.applyToInputBtn.disabled = true;
     return;
   }
 
@@ -453,8 +434,6 @@ function runAnalysis() {
     state.lastFixedText = fixResult.text;
 
     renderProofView(text, diagnostics);
-    els.fixedView.textContent = fixResult.text || "";
-    els.fixedView.classList.toggle("proof-empty", fixResult.text.length === 0);
 
     if (diagnostics.length === 0) {
       els.diagnosticSummary.textContent = "指摘なし";
@@ -465,7 +444,6 @@ function runAnalysis() {
     }
 
     els.copyFixedBtn.disabled = fixResult.text.length === 0;
-    els.applyToInputBtn.disabled = fixResult.editsApplied === 0;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     showBanner("解析中に支障が生じました", message);
@@ -487,16 +465,21 @@ async function copyFixedText() {
   if (!state.lastFixedText) {
     return;
   }
-  const originalLabel = "複写";
   try {
     await navigator.clipboard.writeText(state.lastFixedText);
-    els.copyFixedBtn.textContent = "複写済み";
+    els.copyFixedBtn.classList.add("is-copied");
+    els.copyFixedBtn.setAttribute("title", "コピーしました");
+    if (state.copyFeedbackTimer) {
+      window.clearTimeout(state.copyFeedbackTimer);
+    }
+    state.copyFeedbackTimer = window.setTimeout(() => {
+      state.copyFeedbackTimer = null;
+      els.copyFixedBtn.classList.remove("is-copied");
+      els.copyFixedBtn.setAttribute("title", "修正後の文章をコピー");
+    }, 1400);
   } catch {
-    els.copyFixedBtn.textContent = "複写失敗";
+    showBanner("コピーに失敗しました", "クリップボードへの書き込み権限を確認してください。");
   }
-  window.setTimeout(() => {
-    els.copyFixedBtn.textContent = originalLabel;
-  }, 1400);
 }
 
 function bindEvents() {
@@ -587,21 +570,7 @@ function bindEvents() {
     runAnalysis();
   });
 
-  els.tabProof.addEventListener("click", () => setViewMode("proof"));
-  els.tabFixed.addEventListener("click", () => setViewMode("fixed"));
   els.copyFixedBtn.addEventListener("click", copyFixedText);
-
-  els.applyToInputBtn.addEventListener("click", () => {
-    if (!state.lastFixedText || state.lastFixedText === els.sourceInput.value) {
-      return;
-    }
-    els.sourceInput.value = state.lastFixedText;
-    state.activePresetId = null;
-    closeDiagPopover();
-    renderPresetsMenu();
-    runAnalysis();
-  });
-
   els.diagPopClose.addEventListener("click", closeDiagPopover);
 
   els.aboutBtn.addEventListener("click", () => {
@@ -639,7 +608,6 @@ async function initWasm() {
   renderPresetsMenu();
   els.sourceInput.value = PRESETS[0].text;
   updateInputMetrics(els.sourceInput.value);
-  setViewMode("proof");
   setDirection("horizontal");
   bindEvents();
 

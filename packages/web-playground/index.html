@@ -83,7 +83,7 @@
             </div>
             <label class="pop-check" for="unsafe-fixes-toggle">
               <input id="unsafe-fixes-toggle" type="checkbox" />
-              <span>要注意候補も一括適用</span>
+              <span>要注意候補も自動適用に含める</span>
             </label>
           </div>
         </div>
@@ -132,47 +132,59 @@
       <section class="folio folio-output" aria-labelledby="output-heading">
         <header class="folio-head">
           <div class="folio-head-left">
-            <h2 id="output-heading" class="sr-only">校正紙面</h2>
-            <div class="text-switch" role="tablist" aria-label="紙面切り替え">
-              <button
-                id="tab-proof"
-                type="button"
-                role="tab"
-                aria-selected="true"
-                class="text-tab is-active"
-                data-view="proof"
-              >
-                朱入れ
-              </button>
-              <button
-                id="tab-fixed"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                class="text-tab"
-                data-view="fixed"
-              >
-                浄書
-              </button>
-            </div>
+            <h2 id="output-heading" class="folio-title folio-title-muted">honji 適用後</h2>
             <span id="diagnostic-summary" class="folio-meta">待機中</span>
           </div>
 
           <div class="folio-head-right">
-            <button id="apply-to-input-btn" type="button" class="text-btn">原稿へ反映</button>
-            <button id="copy-fixed-btn" type="button" class="text-btn text-btn-shu">複写</button>
+            <button
+              id="copy-fixed-btn"
+              type="button"
+              class="icon-btn"
+              aria-label="修正後の文章をコピー"
+              title="修正後の文章をコピー"
+            >
+              <svg
+                class="icon-copy"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="9" y="9" width="11" height="11" rx="1.5" />
+                <path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1" />
+              </svg>
+              <svg
+                class="icon-check"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 13l4.5 4.5L19 7" />
+              </svg>
+            </button>
           </div>
         </header>
 
         <div id="preview-container" class="folio-surface" data-direction="horizontal">
           <div id="proof-view" class="proof-canvas" tabindex="0"></div>
-          <pre id="fixed-view" class="fixed-canvas" hidden tabindex="0"></pre>
         </div>
       </section>
     </main>
 
     <footer class="colophon">
-      <span>外部送信なし · ブラウザ内で完結</span>
+      <span>処理はブラウザ内で完結します</span>
       <span id="version-meta" class="colophon-meta"></span>
     </footer>
   </div>
@@ -199,7 +211,7 @@
       <button id="about-close-btn" type="button" class="diag-pop-close" aria-label="閉じる">×</button>
     </div>
     <p class="about-lead">
-      戦後の表記制限や報道基準で失われた漢字表記を検知し、本来の漢字へ戻す決定論的な日本語 Linter です。入力文は外部へ送信されず、手元の WebAssembly 上で完結します。
+      戦後の表記制限や報道基準で失われた漢字表記を検知し、本来の漢字へ戻す決定論的な日本語 Linter です。処理はブラウザ内で完結します。
     </p>
     <dl class="about-tiers">
       <dt>保守（第一層）</dt>
@@ -210,7 +222,7 @@
       <dd>当用漢字制定時の別字統合を字種ごとに区別します（例：辨別・辯護・決潰・智慧）。</dd>
     </dl>
     <p class="about-note">
-      朱入れ紙面の傍線部を押すと、付箋に候補と解説が現れます。傍線は第一層が実線、第二層が破線、第三層が点線です。
+      傍線部を押すと、付箋に候補と解説が現れます。傍線は第一層が実線、第二層が破線、第三層が点線です。
     </p>
   </dialog>
 
