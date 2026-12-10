@@ -1,8 +1,8 @@
 # 本字（`honji`）
 
-**本字（`honji`）** は、戦後の国語改革や報道基準によって字義・語源が損なわれた日本語表記（交ぜ書き・同音による書きかえ・別字統合）を検知し、本来の漢字表記への書き戻しを提案・自動適用する**決定論的 Linter／辞書基盤**です。
+**本字（`honji`）** は、「`改ざん` → 改竄」「`編集` → 編輯」のように、交ぜ書きや同音書きかえ・別字統合を検知し、本来の漢字表記へ戻す Rust 製の決定論的な日本語 Linter です。
 
-単一の辞書（Single Source of Truth）と純 Rust 製コアエンジン（`honji-core`）を核として、CLI・ネイティブ LSP・日本語 IME 辞書書き出し・WebAssembly（Web 試用版および各種拡張向け基盤）へ一貫した検査規範を提供します。
+LLM や外部形態素解析器に依存せず単一辞書（Single Source of Truth）と純 Rust 製コアエンジン（`honji-core`）で動作し、CLI・ネイティブ LSP・日本語 IME 辞書書き出し・WebAssembly（Web 試用版および各種拡張向け基盤）へ一貫した検査規範を提供します。
 
 ---
 
@@ -52,7 +52,27 @@
 
 ## インストールとビルド
 
-Rust 1.85 以降（2024 edition 対応版）が必要です。
+### 1. GitHub Releases から取得（推奨）
+
+[GitHub Releases](https://github.com/K-Oxon/honji/releases) に主要環境向けのビルド済み単一バイナリを配布しています。辞書データはバイナリに内蔵されているため、追加のランタイムや外部辞書ファイルの導入は不要です（CLI・LSP・IME 書き出しすべてを単一バイナリで実行できます）。
+
+対応ターゲット：`aarch64-apple-darwin`（macOS Apple Silicon）、`x86_64-apple-darwin`（macOS Intel）、`x86_64-unknown-linux-gnu`（Linux x86_64）、`x86_64-pc-windows-msvc`（Windows x86_64）。
+
+```bash
+# macOS (Apple Silicon) v0.1.0 の取得例
+curl -fLO https://github.com/K-Oxon/honji/releases/download/v0.1.0/honji-v0.1.0-aarch64-apple-darwin.tar.gz
+curl -fLO https://github.com/K-Oxon/honji/releases/download/v0.1.0/SHA256SUMS.txt
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+
+tar -xzf honji-v0.1.0-aarch64-apple-darwin.tar.gz
+install -m 755 honji-v0.1.0-aarch64-apple-darwin/honji /usr/local/bin/honji
+```
+
+> **補足（macOS）**: ブラウザ経由でダウンロードした場合に Gatekeeper の検疫属性が付与されるときは、`xattr -d com.apple.quarantine ./honji` で解除できます。
+
+### 2. Cargo でソースからビルド
+
+ソースからビルドする場合は Rust 1.85 以降（2024 edition 対応版）が必要です。
 
 ```bash
 # リポジトリから CLI バイナリ（honji）を導入
@@ -245,6 +265,89 @@ honji export ime --target msime --output honji-msime.txt
 `crates/honji-wasm` は `honji-core` を WebAssembly（`--target web` / `--target nodejs`）へ公開し、Obsidian プラグイン（CodeMirror 6）や textlint ルール等のクライアント側統合に利用できる `HonjiLinter` API を提供します。
 
 [`packages/web-playground`](./packages/web-playground) には、ブラウザ内で完結し入力文章を外部へ一切送信しない静的試用サイトを同梱しています（GitHub Pages へ自動公開されます）。手元での起動方法は [`packages/web-playground/README.md`](./packages/web-playground/README.md) を参照してください。
+
+### 4. textlint カスタムルールとしての利用（`honji-wasm`）
+
+npm パッケージとしての単体配布は行っていませんが、`honji-wasm` を Node.js 向けにビルドすれば、手元のローカルカスタムルールとして textlint へ組み込めます。
+
+```bash
+# リポジトリ直下で Node.js 向け WASM パッケージを生成
+(cd crates/honji-wasm && wasm-pack build --target nodejs --release --out-dir ../../pkg-node --no-default-features)
+```
+
+`honji-textlint-rule.cjs` を用意し、textlint 側の AST 走査でコードブロックやリンク等を除外した本文ノードに `HonjiLinter` を適用します（`startOffset` / `endOffset` は 0 起算 UTF-16 単位のため、そのまま `fixer.replaceTextRange` へ渡せます）。
+
+```javascript
+const { RuleHelper } = require("textlint-rule-helper");
+const { HonjiLinter } = require("./pkg-node/honji_wasm.js");
+
+function reporter(context, options = {}) {
+  const { Syntax, RuleError, fixer, getSource } = context;
+  const helper = new RuleHelper(context);
+  const linter = new HonjiLinter(
+    JSON.stringify({
+      schema_version: 1,
+      profile: options.profile ?? "standard",
+      glyph_profile: options.glyphProfile ?? "standard",
+    })
+  );
+  const allowUnsafe = Boolean(options.unsafeFixes);
+
+  return {
+    [Syntax.Str](node) {
+      if (
+        helper.isChildNode(node, [
+          Syntax.Code,
+          Syntax.CodeBlock,
+          Syntax.Link,
+          Syntax.BlockQuote,
+        ])
+      ) {
+        return;
+      }
+      const text = getSource(node);
+      const diagnostics = linter.check(text, { format: "plain" });
+      for (const diag of diagnostics) {
+        const primary = diag.suggestions[0]?.text;
+        const canFix =
+          primary &&
+          (diag.fix === "safe" || (allowUnsafe && diag.fix === "unsafe"));
+        const candidates = diag.suggestions.map((s) => s.text).join(" / ");
+        const message = candidates
+          ? `「${diag.pattern}」は「${candidates}」が本字表記です（${diag.ruleId}）`
+          : `${diag.pattern}（${diag.ruleId}）`;
+        context.report(
+          node,
+          new RuleError(message, {
+            index: diag.startOffset,
+            fix: canFix
+              ? fixer.replaceTextRange(
+                  [diag.startOffset, diag.endOffset],
+                  primary
+                )
+              : undefined,
+          })
+        );
+      }
+    },
+  };
+}
+
+module.exports = {
+  linter: reporter,
+  fixer: reporter,
+};
+```
+
+```json
+{
+  "rules": {
+    "./honji-textlint-rule.cjs": {
+      "profile": "standard"
+    }
+  }
+}
+```
 
 ---
 
