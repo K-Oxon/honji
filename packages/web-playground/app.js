@@ -461,12 +461,56 @@ function scheduleAnalysis() {
   }, 60);
 }
 
+function copyWithExecCommand(text) {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.left = "-9999px";
+  textarea.style.opacity = "0";
+  textarea.style.pointerEvents = "none";
+  document.body.appendChild(textarea);
+
+  const prevFocus = document.activeElement;
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
+  } finally {
+    document.body.removeChild(textarea);
+    if (prevFocus && typeof prevFocus.focus === "function") {
+      prevFocus.focus({ preventScroll: true });
+    }
+  }
+}
+
 async function copyFixedText() {
   if (!state.lastFixedText) {
     return;
   }
-  try {
-    await navigator.clipboard.writeText(state.lastFixedText);
+
+  let copied = false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function" && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(state.lastFixedText);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  if (!copied) {
+    try {
+      copied = copyWithExecCommand(state.lastFixedText);
+    } catch {
+      copied = false;
+    }
+  }
+
+  if (copied) {
+    clearBanner();
     els.copyFixedBtn.classList.add("is-copied");
     els.copyFixedBtn.setAttribute("title", "コピーしました");
     if (state.copyFeedbackTimer) {
@@ -477,7 +521,7 @@ async function copyFixedText() {
       els.copyFixedBtn.classList.remove("is-copied");
       els.copyFixedBtn.setAttribute("title", "修正後の文章をコピー");
     }, 1400);
-  } catch {
+  } else {
     showBanner("コピーに失敗しました", "クリップボードへの書き込み権限を確認してください。");
   }
 }
