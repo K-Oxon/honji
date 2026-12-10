@@ -73,7 +73,6 @@ const els = {
   settingsPopover: document.getElementById("settings-popover"),
   glyphSelect: document.getElementById("glyph-select"),
   formatSelect: document.getElementById("format-select"),
-  unsafeFixesToggle: document.getElementById("unsafe-fixes-toggle"),
 
   aboutBtn: document.getElementById("about-btn"),
   aboutDialog: document.getElementById("about-dialog"),
@@ -101,10 +100,9 @@ const els = {
 const state = {
   wasmModule: null,
   linter: null,
-  profile: "standard",
+  profile: "purist",
   glyphProfile: els.glyphSelect.value,
   format: els.formatSelect.value,
-  unsafeFixes: els.unsafeFixesToggle.checked,
   direction: "horizontal",
   activePresetId: PRESETS[0].id,
   selectedDiagIndex: null,
@@ -408,6 +406,32 @@ function applySingleSuggestion(diag, replacement) {
   runAnalysis();
 }
 
+function buildAppliedText(text, diagnostics) {
+  if (diagnostics.length === 0) {
+    return text;
+  }
+  const ordered = diagnostics
+    .slice()
+    .sort((a, b) => a.startOffset - b.startOffset);
+
+  let out = "";
+  let cursor = 0;
+  for (const diag of ordered) {
+    if (diag.startOffset < cursor || diag.endOffset > text.length) {
+      continue;
+    }
+    const replacement = diag.suggestions[0]?.text;
+    if (!replacement) {
+      continue;
+    }
+    out += text.slice(cursor, diag.startOffset);
+    out += replacement;
+    cursor = diag.endOffset;
+  }
+  out += text.slice(cursor);
+  return out;
+}
+
 function runAnalysis() {
   const text = els.sourceInput.value;
   updateInputMetrics(text);
@@ -428,22 +452,17 @@ function runAnalysis() {
     };
 
     const diagnostics = state.linter.check(text, options);
-    const fixResult = state.linter.fix(text, options, state.unsafeFixes);
+    const appliedText = buildAppliedText(text, diagnostics);
 
     state.lastDiagnostics = diagnostics;
-    state.lastFixedText = fixResult.text;
+    state.lastFixedText = appliedText;
 
     renderProofView(text, diagnostics);
 
-    if (diagnostics.length === 0) {
-      els.diagnosticSummary.textContent = "指摘なし";
-    } else if (fixResult.editsApplied > 0) {
-      els.diagnosticSummary.textContent = `${diagnostics.length}件（自動適用 ${fixResult.editsApplied}件）`;
-    } else {
-      els.diagnosticSummary.textContent = `${diagnostics.length}件`;
-    }
+    els.diagnosticSummary.textContent =
+      diagnostics.length === 0 ? "指摘なし" : `${diagnostics.length}件`;
 
-    els.copyFixedBtn.disabled = fixResult.text.length === 0;
+    els.copyFixedBtn.disabled = appliedText.length === 0;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     showBanner("解析中に支障が生じました", message);
@@ -604,12 +623,6 @@ function bindEvents() {
 
   els.formatSelect.addEventListener("change", () => {
     state.format = els.formatSelect.value;
-    closeDiagPopover();
-    runAnalysis();
-  });
-
-  els.unsafeFixesToggle.addEventListener("change", () => {
-    state.unsafeFixes = els.unsafeFixesToggle.checked;
     closeDiagPopover();
     runAnalysis();
   });
