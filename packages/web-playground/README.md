@@ -20,7 +20,7 @@ cargo install wasm-pack
 1. `honji-wasm` を Web 向けにビルドし、`packages/web-playground/pkg` へ出力します。
 
 ```bash
-(cd crates/honji-wasm && wasm-pack build --target web --out-dir ../../packages/web-playground/pkg)
+(cd crates/honji-wasm && wasm-pack build --target web --out-dir ../../packages/web-playground/pkg --no-default-features)
 ```
 
 2. 静的ファイルを HTTP 経由で配信します（多くのブラウザでは CORS と MIME 型の制約により、`file://` からは ES モジュールおよび `.wasm` を読み込めません）。
@@ -33,10 +33,11 @@ python3 -m http.server 8080 --directory packages/web-playground
 
 ## 主な機能
 
-- 厳格度（`conservative` / `standard` / `purist`）および字体（`standard` / `x0208`）の即時切り替え
-- `Markdown（GFM）` と `プレーンテキスト（Plain）` の 2 形式の切り替え（CLI および `honji.toml` の `flavor` では `commonmark` / `gfm` / `obsidian` の 3 種に対応していますが、Web 試用版では代表的な GFM とプレーンテキストのみを切り替える構成です）
-- 朱入れ表示と書き戻し後プレビューの比較、ならびに横組み・縦組み（`writing-mode: vertical-rl`）の切り替え
-- 字義や表記の経緯を記した解説メモの表示、候補ごとの個別適用、および書き戻し結果のコピー
+- 原稿と校正紙面を並べる見開き二頁構成（横組み時は左右見開き、縦組み時は `writing-mode: vertical-rl` による校正紙面）
+- 朱入れ表示（層別の実線・破線・点線と傍記ルビ）および浄書表示の切り替え
+- 朱入れ箇所の押下で開く付箋ポップオーバーでの字義解説と個別適用
+- ヘッダーの厳格度切り替え（`保守` / `標準` / `厳格`）、`例文` メニュー、`設定` 小窓（`JIS X 0208 互換`・`Markdown / Plain`・要注意候補の一括適用）
+- 「本字とは」モーダルでの三層概要と規則体系の案内
 
 > **表示フォントに関する補足**: `𠮟`（サロゲートペア／CJK 統合漢字拡張 B）・`塡`・`顚` などの字形表示は、閲覧環境の OS およびインストール済みフォントの対応状況に依存します。
 

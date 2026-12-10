@@ -48,15 +48,6 @@ const TIER_LABELS = {
   tier3: "第三層",
 };
 
-const ORIGIN_LABELS = {
-  joyo2010: "交ぜ書き・常用外",
-  hyogai: "表外漢字",
-  kakikae1956: "一九五六年書き換え",
-  toyo_merger_multi: "当用漢字・多対一統合",
-  toyo_merger_1to1: "当用漢字・一対一統合",
-  custom: "追加辞書",
-};
-
 const FIX_LABELS = {
   safe: "自動可",
   unsafe: "要注意",
@@ -64,19 +55,29 @@ const FIX_LABELS = {
 };
 
 const els = {
-  statusPill: document.getElementById("wasm-status"),
-  statusText: document.getElementById("wasm-status-text"),
+  wasmLoading: document.getElementById("wasm-loading"),
   errorBanner: document.getElementById("error-banner"),
   errorTitle: document.getElementById("error-banner-title"),
   errorDetail: document.getElementById("error-banner-detail"),
   errorHint: document.getElementById("error-banner-hint"),
 
-  profileSelect: document.getElementById("profile-select"),
+  profileButtons: Array.from(document.querySelectorAll("[data-profile]")),
+  dirHorizontal: document.getElementById("dir-horizontal"),
+  dirVertical: document.getElementById("dir-vertical"),
+
+  presetsBtn: document.getElementById("presets-btn"),
+  presetsMenu: document.getElementById("presets-menu"),
+  settingsBtn: document.getElementById("settings-btn"),
+  settingsPopover: document.getElementById("settings-popover"),
   glyphSelect: document.getElementById("glyph-select"),
   formatSelect: document.getElementById("format-select"),
   unsafeFixesToggle: document.getElementById("unsafe-fixes-toggle"),
-  presetButtons: document.getElementById("preset-buttons"),
 
+  aboutBtn: document.getElementById("about-btn"),
+  aboutDialog: document.getElementById("about-dialog"),
+  aboutCloseBtn: document.getElementById("about-close-btn"),
+
+  spread: document.getElementById("spread"),
   sourceInput: document.getElementById("source-input"),
   inputMetrics: document.getElementById("input-metrics"),
   clearBtn: document.getElementById("clear-btn"),
@@ -84,24 +85,25 @@ const els = {
   diagnosticSummary: document.getElementById("diagnostic-summary"),
   tabProof: document.getElementById("tab-proof"),
   tabFixed: document.getElementById("tab-fixed"),
-  dirHorizontal: document.getElementById("dir-horizontal"),
-  dirVertical: document.getElementById("dir-vertical"),
   copyFixedBtn: document.getElementById("copy-fixed-btn"),
   applyToInputBtn: document.getElementById("apply-to-input-btn"),
   previewContainer: document.getElementById("preview-container"),
   proofView: document.getElementById("proof-view"),
   fixedView: document.getElementById("fixed-view"),
-  fixedFooter: document.getElementById("fixed-footer"),
-  fixedFooterText: document.getElementById("fixed-footer-text"),
+  versionMeta: document.getElementById("version-meta"),
 
-  marginaliaCount: document.getElementById("marginalia-count"),
-  diagnosticsList: document.getElementById("diagnostics-list"),
+  diagPopover: document.getElementById("diag-popover"),
+  diagPopBadge: document.getElementById("diag-pop-badge"),
+  diagPopClose: document.getElementById("diag-pop-close"),
+  diagPopCandidates: document.getElementById("diag-pop-candidates"),
+  diagPopNote: document.getElementById("diag-pop-note"),
+  diagPopRule: document.getElementById("diag-pop-rule"),
 };
 
 const state = {
   wasmModule: null,
   linter: null,
-  profile: els.profileSelect.value,
+  profile: "standard",
   glyphProfile: els.glyphSelect.value,
   format: els.formatSelect.value,
   unsafeFixes: els.unsafeFixesToggle.checked,
@@ -114,12 +116,6 @@ const state = {
   isComposing: false,
   debounceTimer: null,
 };
-
-function setStatus(kind, text) {
-  els.statusPill.classList.remove("status-loading", "status-ready", "status-error");
-  els.statusPill.classList.add(`status-${kind}`);
-  els.statusText.textContent = text;
-}
 
 function showBanner(title, detail, hint = "") {
   els.errorTitle.textContent = title;
@@ -143,7 +139,7 @@ function disposeLinter() {
     try {
       state.linter.free();
     } catch {
-      // Ignore double-free during page teardown.
+      // Ignore teardown cleanup failures.
     }
     state.linter = null;
   }
@@ -164,27 +160,141 @@ function rebuildLinter() {
 
 function updateInputMetrics(text) {
   const chars = Array.from(text).length;
-  const lines = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length;
-  els.inputMetrics.textContent = `${lines} 行 · ${chars} 字`;
+  els.inputMetrics.textContent = `${chars}字`;
 }
 
-function renderPresets() {
-  els.presetButtons.replaceChildren();
-  for (const preset of PRESETS) {
+function closeMenus() {
+  els.presetsMenu.hidden = true;
+  els.presetsBtn.setAttribute("aria-expanded", "false");
+  els.settingsPopover.hidden = true;
+  els.settingsBtn.setAttribute("aria-expanded", "false");
+}
+
+function closeDiagPopover() {
+  state.selectedDiagIndex = null;
+  els.diagPopover.hidden = true;
+  for (const mark of els.proofView.querySelectorAll(".hl.is-selected")) {
+    mark.classList.remove("is-selected");
+  }
+}
+
+function positionDiagPopover(anchor) {
+  const rect = anchor.getBoundingClientRect();
+  const pop = els.diagPopover;
+  pop.hidden = false;
+  const popRect = pop.getBoundingClientRect();
+  const margin = 12;
+
+  let left = rect.left;
+  if (left + popRect.width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - popRect.width - margin);
+  }
+  left = Math.max(margin, left);
+
+  let top = rect.bottom + 8;
+  if (top + popRect.height > window.innerHeight - margin) {
+    const above = rect.top - popRect.height - 8;
+    top = above >= margin ? above : Math.max(margin, window.innerHeight - popRect.height - margin);
+  }
+
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function openDiagPopover(index, anchor) {
+  const diag = state.lastDiagnostics[index];
+  if (!diag || !anchor) {
+    closeDiagPopover();
+    return;
+  }
+
+  state.selectedDiagIndex = index;
+  for (const mark of els.proofView.querySelectorAll(".hl")) {
+    mark.classList.toggle("is-selected", Number(mark.dataset.diagIndex) === index);
+  }
+
+  const tierLabel = TIER_LABELS[diag.tier] ?? diag.tier;
+  const fixLabel = FIX_LABELS[diag.fix] ?? diag.fix;
+  els.diagPopBadge.textContent = `${tierLabel} · ${fixLabel}`;
+
+  els.diagPopCandidates.replaceChildren();
+  const pat = document.createElement("span");
+  pat.className = "diag-pop-pattern";
+  pat.textContent = diag.pattern;
+  els.diagPopCandidates.appendChild(pat);
+
+  const arrow = document.createElement("span");
+  arrow.className = "diag-pop-arrow";
+  arrow.textContent = "→";
+  els.diagPopCandidates.appendChild(arrow);
+
+  for (const suggestion of diag.suggestions) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "preset-btn";
-    if (preset.id === state.activePresetId) {
-      btn.classList.add("is-active");
-    }
-    btn.textContent = preset.label;
+    btn.className = "diag-candidate-btn";
+    btn.title = "押すと原稿の該当箇所へ書き戻します";
     btn.addEventListener("click", () => {
+      applySingleSuggestion(diag, suggestion.text);
+    });
+
+    const label = document.createElement("span");
+    label.textContent = suggestion.text;
+    btn.appendChild(label);
+
+    const readingText = suggestion.reading ?? suggestion.readings?.[0];
+    if (readingText) {
+      const sub = document.createElement("span");
+      sub.className = "diag-candidate-sub";
+      sub.textContent = readingText;
+      btn.appendChild(sub);
+    }
+
+    els.diagPopCandidates.appendChild(btn);
+  }
+
+  els.diagPopNote.textContent = diag.note || "解説メモはありません。";
+  els.diagPopRule.textContent = diag.ruleId;
+
+  positionDiagPopover(anchor);
+}
+
+function renderPresetsMenu() {
+  els.presetsMenu.replaceChildren();
+  for (const preset of PRESETS) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.role = "menuitem";
+    item.className = "menu-item";
+    if (preset.id === state.activePresetId) {
+      item.classList.add("is-active");
+    }
+    item.textContent = preset.label;
+    item.addEventListener("click", () => {
       state.activePresetId = preset.id;
       els.sourceInput.value = preset.text;
-      renderPresets();
+      closeDiagPopover();
+      closeMenus();
+      renderPresetsMenu();
       runAnalysis();
     });
-    els.presetButtons.appendChild(btn);
+    els.presetsMenu.appendChild(item);
+  }
+}
+
+function setProfile(profile) {
+  state.profile = profile;
+  for (const btn of els.profileButtons) {
+    const active = btn.dataset.profile === profile;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  closeDiagPopover();
+  try {
+    rebuildLinter();
+    runAnalysis();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    showBanner("厳格度の切り替えに失敗しました", message);
   }
 }
 
@@ -198,7 +308,9 @@ function setViewMode(mode) {
 
   els.proofView.hidden = !isProof;
   els.fixedView.hidden = isProof;
-  els.fixedFooter.hidden = isProof || !state.linter;
+  if (!isProof) {
+    closeDiagPopover();
+  }
 }
 
 function setDirection(dir) {
@@ -208,25 +320,62 @@ function setDirection(dir) {
   els.dirHorizontal.setAttribute("aria-pressed", String(isHorizontal));
   els.dirVertical.classList.toggle("is-active", !isHorizontal);
   els.dirVertical.setAttribute("aria-pressed", String(!isHorizontal));
+  els.spread.setAttribute("data-direction", dir);
   els.previewContainer.setAttribute("data-direction", dir);
+  closeDiagPopover();
 }
 
-function selectDiagnostic(index, scrollToCard = false) {
-  state.selectedDiagIndex = index;
+function buildHighlightedMark(matchedSlice, diag, index) {
+  const mark = document.createElement("mark");
+  mark.className = `hl hl-${diag.tier}`;
+  mark.dataset.diagIndex = String(index);
+  mark.tabIndex = 0;
 
-  for (const mark of els.proofView.querySelectorAll(".hl")) {
-    const idx = Number(mark.dataset.diagIndex);
-    mark.classList.toggle("is-selected", idx === index);
+  const primary = diag.suggestions[0]?.text;
+  const candidates = diag.suggestions.map((s) => s.text).join(" / ");
+  mark.title = candidates ? `${diag.pattern} → ${candidates}` : diag.ruleId;
+
+  if (primary && primary !== matchedSlice) {
+    const ruby = document.createElement("ruby");
+    ruby.className = "hl-ruby";
+
+    const base = document.createElement("span");
+    base.className = "hl-base";
+    base.textContent = matchedSlice;
+
+    const rt = document.createElement("rt");
+    rt.className = "hl-rt";
+    rt.textContent = diag.suggestions.length > 1 ? `${primary} 等` : primary;
+
+    ruby.appendChild(base);
+    ruby.appendChild(rt);
+    mark.appendChild(ruby);
+  } else {
+    const base = document.createElement("span");
+    base.className = "hl-base";
+    base.textContent = matchedSlice;
+    mark.appendChild(base);
   }
 
-  for (const card of els.diagnosticsList.querySelectorAll(".diag-card")) {
-    const idx = Number(card.dataset.diagIndex);
-    const active = idx === index;
-    card.classList.toggle("is-selected", active);
-    if (active && scrollToCard) {
-      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  mark.addEventListener("click", (event) => {
+    event.stopPropagation();
+    closeMenus();
+    if (state.selectedDiagIndex === index && !els.diagPopover.hidden) {
+      closeDiagPopover();
+    } else {
+      openDiagPopover(index, mark);
     }
-  }
+  });
+
+  mark.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      openDiagPopover(index, mark);
+    }
+  });
+
+  return mark;
 }
 
 function renderProofView(text, diagnostics) {
@@ -234,7 +383,7 @@ function renderProofView(text, diagnostics) {
   if (!text) {
     const placeholder = document.createElement("span");
     placeholder.className = "proof-empty";
-    placeholder.textContent = "左の欄へ文章を入力すると、ここに朱入れ結果が表示されます。";
+    placeholder.textContent = "左頁へ文章を入力すると、ここに朱入れが表示されます。";
     els.proofView.appendChild(placeholder);
     return;
   }
@@ -250,27 +399,8 @@ function renderProofView(text, diagnostics) {
     if (diag.startOffset > cursor) {
       frag.appendChild(document.createTextNode(text.slice(cursor, diag.startOffset)));
     }
-    const mark = document.createElement("mark");
-    mark.className = `hl hl-${diag.tier}`;
-    if (state.selectedDiagIndex === index) {
-      mark.classList.add("is-selected");
-    }
-    mark.dataset.diagIndex = String(index);
     const matchedSlice = text.slice(diag.startOffset, diag.endOffset);
-    mark.textContent = matchedSlice;
-
-    const candidates = diag.suggestions.map((s) => s.text).join(" / ");
-    mark.title = candidates ? `${diag.pattern} → ${candidates}` : diag.ruleId;
-    mark.tabIndex = 0;
-    mark.addEventListener("click", () => selectDiagnostic(index, true));
-    mark.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        selectDiagnostic(index, true);
-      }
-    });
-
-    frag.appendChild(mark);
+    frag.appendChild(buildHighlightedMark(matchedSlice, diag, index));
     cursor = Math.max(cursor, diag.endOffset);
   }
 
@@ -284,143 +414,15 @@ function renderProofView(text, diagnostics) {
 function applySingleSuggestion(diag, replacement) {
   const current = els.sourceInput.value;
   if (diag.startOffset > diag.endOffset || diag.endOffset > current.length) {
+    closeDiagPopover();
     return;
   }
-  const updated =
+  els.sourceInput.value =
     current.slice(0, diag.startOffset) + replacement + current.slice(diag.endOffset);
-  els.sourceInput.value = updated;
   state.activePresetId = null;
-  renderPresets();
+  closeDiagPopover();
+  renderPresetsMenu();
   runAnalysis();
-}
-
-function renderDiagnosticsList(diagnostics) {
-  els.diagnosticsList.replaceChildren();
-  els.marginaliaCount.textContent = `${diagnostics.length} 件`;
-
-  if (diagnostics.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "diag-empty";
-    empty.textContent =
-      state.profile === "conservative"
-        ? "現在の設定では指摘はありません。厳格度を「標準」や「厳格」へ切り替えると対象が広がります。"
-        : "現在の設定では、この文章に対する指摘はありません。";
-    els.diagnosticsList.appendChild(empty);
-    return;
-  }
-
-  const frag = document.createDocumentFragment();
-  diagnostics.forEach((diag, index) => {
-    const card = document.createElement("article");
-    card.className = `diag-card diag-${diag.tier}`;
-    if (state.selectedDiagIndex === index) {
-      card.classList.add("is-selected");
-    }
-    card.dataset.diagIndex = String(index);
-
-    const top = document.createElement("div");
-    top.className = "diag-card-top";
-
-    const badges = document.createElement("div");
-    badges.className = "diag-badges";
-
-    const tierBadge = document.createElement("span");
-    tierBadge.className = `badge badge-${diag.tier}`;
-    tierBadge.textContent = TIER_LABELS[diag.tier] ?? diag.tier;
-    badges.appendChild(tierBadge);
-
-    const originBadge = document.createElement("span");
-    originBadge.className = "badge badge-neutral";
-    originBadge.textContent = ORIGIN_LABELS[diag.origin] ?? diag.origin;
-    badges.appendChild(originBadge);
-
-    const fixBadge = document.createElement("span");
-    fixBadge.className = diag.fix === "safe" ? "badge badge-safe" : "badge badge-neutral";
-    fixBadge.textContent = FIX_LABELS[diag.fix] ?? diag.fix;
-    badges.appendChild(fixBadge);
-
-    const posBtn = document.createElement("button");
-    posBtn.type = "button";
-    posBtn.className = "diag-pos-btn";
-    posBtn.textContent = `${diag.startLine + 1}:${diag.startColumn + 1}`;
-    posBtn.title = "紙面の該当箇所を強調";
-    posBtn.addEventListener("click", () => {
-      setViewMode("proof");
-      selectDiagnostic(index, false);
-      const targetMark = els.proofView.querySelector(`.hl[data-diag-index="${index}"]`);
-      if (targetMark) {
-        targetMark.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-      }
-    });
-
-    top.appendChild(badges);
-    top.appendChild(posBtn);
-    card.appendChild(top);
-
-    const transform = document.createElement("div");
-    transform.className = "diag-transform";
-
-    const pat = document.createElement("span");
-    pat.className = "diag-pattern";
-    pat.textContent = diag.pattern;
-    transform.appendChild(pat);
-
-    const arrow = document.createElement("span");
-    arrow.className = "diag-arrow";
-    arrow.textContent = "→";
-    transform.appendChild(arrow);
-
-    const sugWrap = document.createElement("div");
-    sugWrap.className = "diag-suggestions";
-
-    for (const suggestion of diag.suggestions) {
-      const pill = document.createElement("button");
-      pill.type = "button";
-      pill.className = "suggestion-pill";
-      pill.title = "押すと原稿の該当箇所をこの表記へ書き戻します";
-      pill.addEventListener("click", () => applySingleSuggestion(diag, suggestion.text));
-
-      const mainText = document.createElement("span");
-      mainText.textContent = suggestion.text;
-      pill.appendChild(mainText);
-
-      const readingText = suggestion.reading ?? suggestion.readings?.[0];
-      if (readingText) {
-        const reading = document.createElement("span");
-        reading.className = "suggestion-reading";
-        reading.textContent = `(${readingText})`;
-        pill.appendChild(reading);
-      }
-
-      if (suggestion.gloss) {
-        const gloss = document.createElement("span");
-        gloss.className = "suggestion-gloss";
-        gloss.textContent = `〔${suggestion.gloss}〕`;
-        pill.appendChild(gloss);
-      }
-
-      sugWrap.appendChild(pill);
-    }
-
-    transform.appendChild(sugWrap);
-    card.appendChild(transform);
-
-    if (diag.note) {
-      const note = document.createElement("p");
-      note.className = "diag-note";
-      note.textContent = diag.note;
-      card.appendChild(note);
-    }
-
-    const meta = document.createElement("div");
-    meta.className = "diag-meta-line";
-    meta.textContent = `rule: ${diag.ruleId}`;
-    card.appendChild(meta);
-
-    frag.appendChild(card);
-  });
-
-  els.diagnosticsList.appendChild(frag);
 }
 
 function runAnalysis() {
@@ -431,8 +433,9 @@ function runAnalysis() {
     renderProofView(text, []);
     els.fixedView.textContent = text;
     state.lastFixedText = text;
-    els.diagnosticSummary.textContent = "解析器未接続";
-    renderDiagnosticsList([]);
+    els.diagnosticSummary.textContent = "待機中";
+    els.copyFixedBtn.disabled = text.length === 0;
+    els.applyToInputBtn.disabled = true;
     return;
   }
 
@@ -448,37 +451,21 @@ function runAnalysis() {
 
     state.lastDiagnostics = diagnostics;
     state.lastFixedText = fixResult.text;
-    if (
-      state.selectedDiagIndex !== null &&
-      state.selectedDiagIndex >= diagnostics.length
-    ) {
-      state.selectedDiagIndex = null;
-    }
 
     renderProofView(text, diagnostics);
-    els.fixedView.textContent = fixResult.text;
+    els.fixedView.textContent = fixResult.text || "";
     els.fixedView.classList.toggle("proof-empty", fixResult.text.length === 0);
 
-    const summaryParts = [];
-    summaryParts.push(
-      diagnostics.length > 0 ? `${diagnostics.length} 件の指摘` : "指摘なし"
-    );
-    if (fixResult.editsApplied > 0) {
-      summaryParts.push(`${fixResult.editsApplied} 箇所を自動適用`);
+    if (diagnostics.length === 0) {
+      els.diagnosticSummary.textContent = "指摘なし";
+    } else if (fixResult.editsApplied > 0) {
+      els.diagnosticSummary.textContent = `${diagnostics.length}件（自動適用 ${fixResult.editsApplied}件）`;
+    } else {
+      els.diagnosticSummary.textContent = `${diagnostics.length}件`;
     }
-    els.diagnosticSummary.textContent = summaryParts.join(" · ");
-
-    const remainingCount = fixResult.remainingDiagnostics.length;
-    els.fixedFooterText.textContent =
-      remainingCount > 0
-        ? `適用済み ${fixResult.editsApplied} 箇所 · 手動確認を要する残余 ${remainingCount} 件`
-        : `適用済み ${fixResult.editsApplied} 箇所 · 残余なし`;
-    els.fixedFooter.hidden = state.viewMode !== "fixed";
 
     els.copyFixedBtn.disabled = fixResult.text.length === 0;
     els.applyToInputBtn.disabled = fixResult.editsApplied === 0;
-
-    renderDiagnosticsList(diagnostics);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     showBanner("解析中に支障が生じました", message);
@@ -500,7 +487,7 @@ async function copyFixedText() {
   if (!state.lastFixedText) {
     return;
   }
-  const originalLabel = "結果を複写";
+  const originalLabel = "複写";
   try {
     await navigator.clipboard.writeText(state.lastFixedText);
     els.copyFixedBtn.textContent = "複写済み";
@@ -509,7 +496,7 @@ async function copyFixedText() {
   }
   window.setTimeout(() => {
     els.copyFixedBtn.textContent = originalLabel;
-  }, 1500);
+  }, 1400);
 }
 
 function bindEvents() {
@@ -519,12 +506,14 @@ function bindEvents() {
 
   els.sourceInput.addEventListener("compositionend", () => {
     state.isComposing = false;
+    closeDiagPopover();
     runAnalysis();
   });
 
   els.sourceInput.addEventListener("input", () => {
     state.activePresetId = null;
-    renderPresets();
+    closeDiagPopover();
+    renderPresetsMenu();
     updateInputMetrics(els.sourceInput.value);
     if (!state.isComposing) {
       scheduleAnalysis();
@@ -534,27 +523,49 @@ function bindEvents() {
   els.clearBtn.addEventListener("click", () => {
     els.sourceInput.value = "";
     state.activePresetId = null;
-    state.selectedDiagIndex = null;
-    renderPresets();
+    closeDiagPopover();
+    renderPresetsMenu();
     runAnalysis();
     els.sourceInput.focus();
   });
 
-  els.profileSelect.addEventListener("change", () => {
-    state.profile = els.profileSelect.value;
-    state.selectedDiagIndex = null;
-    try {
-      rebuildLinter();
-      runAnalysis();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showBanner("設定の切り替えに失敗しました", message);
-    }
+  for (const btn of els.profileButtons) {
+    btn.addEventListener("click", () => {
+      const profile = btn.dataset.profile;
+      if (profile && profile !== state.profile) {
+        setProfile(profile);
+      }
+    });
+  }
+
+  els.dirHorizontal.addEventListener("click", () => setDirection("horizontal"));
+  els.dirVertical.addEventListener("click", () => setDirection("vertical"));
+
+  els.presetsBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const opening = els.presetsMenu.hidden;
+    closeMenus();
+    closeDiagPopover();
+    els.presetsMenu.hidden = !opening;
+    els.presetsBtn.setAttribute("aria-expanded", String(opening));
   });
+
+  els.settingsBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const opening = els.settingsPopover.hidden;
+    closeMenus();
+    closeDiagPopover();
+    els.settingsPopover.hidden = !opening;
+    els.settingsBtn.setAttribute("aria-expanded", String(opening));
+  });
+
+  els.presetsMenu.addEventListener("click", (event) => event.stopPropagation());
+  els.settingsPopover.addEventListener("click", (event) => event.stopPropagation());
+  els.diagPopover.addEventListener("click", (event) => event.stopPropagation());
 
   els.glyphSelect.addEventListener("change", () => {
     state.glyphProfile = els.glyphSelect.value;
-    state.selectedDiagIndex = null;
+    closeDiagPopover();
     try {
       rebuildLinter();
       runAnalysis();
@@ -566,20 +577,18 @@ function bindEvents() {
 
   els.formatSelect.addEventListener("change", () => {
     state.format = els.formatSelect.value;
-    state.selectedDiagIndex = null;
+    closeDiagPopover();
     runAnalysis();
   });
 
   els.unsafeFixesToggle.addEventListener("change", () => {
     state.unsafeFixes = els.unsafeFixesToggle.checked;
+    closeDiagPopover();
     runAnalysis();
   });
 
   els.tabProof.addEventListener("click", () => setViewMode("proof"));
   els.tabFixed.addEventListener("click", () => setViewMode("fixed"));
-  els.dirHorizontal.addEventListener("click", () => setDirection("horizontal"));
-  els.dirVertical.addEventListener("click", () => setDirection("vertical"));
-
   els.copyFixedBtn.addEventListener("click", copyFixedText);
 
   els.applyToInputBtn.addEventListener("click", () => {
@@ -588,16 +597,46 @@ function bindEvents() {
     }
     els.sourceInput.value = state.lastFixedText;
     state.activePresetId = null;
-    state.selectedDiagIndex = null;
-    renderPresets();
+    closeDiagPopover();
+    renderPresetsMenu();
     runAnalysis();
   });
 
+  els.diagPopClose.addEventListener("click", closeDiagPopover);
+
+  els.aboutBtn.addEventListener("click", () => {
+    closeMenus();
+    closeDiagPopover();
+    if (typeof els.aboutDialog.showModal === "function") {
+      els.aboutDialog.showModal();
+    }
+  });
+  els.aboutCloseBtn.addEventListener("click", () => els.aboutDialog.close());
+  els.aboutDialog.addEventListener("click", (event) => {
+    if (event.target === els.aboutDialog) {
+      els.aboutDialog.close();
+    }
+  });
+
+  document.addEventListener("click", () => {
+    closeMenus();
+    closeDiagPopover();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeMenus();
+      closeDiagPopover();
+    }
+  });
+
+  els.previewContainer.addEventListener("scroll", closeDiagPopover, { passive: true });
+  window.addEventListener("resize", closeDiagPopover, { passive: true });
   window.addEventListener("pagehide", disposeLinter);
 }
 
 async function initWasm() {
-  renderPresets();
+  renderPresetsMenu();
   els.sourceInput.value = PRESETS[0].text;
   updateInputMetrics(els.sourceInput.value);
   setViewMode("proof");
@@ -605,10 +644,10 @@ async function initWasm() {
   bindEvents();
 
   if (window.location.protocol === "file:") {
-    setStatus("error", "HTTP 配信が必要です");
+    els.wasmLoading.hidden = true;
     showBanner(
       "file:// からは WebAssembly を読み込めません",
-      "ブラウザの制限により、file:// 経由では ES モジュールと .wasm の読み込みが遮断されます。手元の HTTP サーバー経由で開いてください。",
+      "ブラウザの制限により file:// 経由では読み込みが遮断されます。HTTP 経由で開いてください。",
       "python3 -m http.server 8080 --directory packages/web-playground"
     );
     runAnalysis();
@@ -624,20 +663,18 @@ async function initWasm() {
 
     const version = wasm.HonjiLinter.version();
     const ruleCount = state.linter.rules().length;
-    setStatus(
-      "ready",
-      `稼働中 · v${version.toolVersion} · 辞書 ${version.dictionaryVersion} · ${ruleCount} 規則`
-    );
+    els.wasmLoading.hidden = true;
+    els.versionMeta.textContent = `v${version.toolVersion} · 辞書 ${version.dictionaryVersion} · ${ruleCount} 規則`;
     clearBanner();
     runAnalysis();
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    setStatus("error", "WASM 未構築または読込失敗");
+    els.wasmLoading.hidden = true;
     showBanner(
       "WebAssembly モジュール（./pkg/honji_wasm.js）を読み込めませんでした",
-      `手元で試用するには、先に honji-wasm を組み立ててからこの画面を HTTP 経由で開いてください。（詳細: ${detail}）`,
+      `先に honji-wasm を構築してから HTTP 経由で開いてください。（${detail}）`,
       [
-        "wasm-pack build crates/honji-wasm --target web --out-dir ../../packages/web-playground/pkg",
+        "(cd crates/honji-wasm && wasm-pack build --target web --out-dir ../../packages/web-playground/pkg --no-default-features)",
         "python3 -m http.server 8080 --directory packages/web-playground",
       ].join("\n")
     );

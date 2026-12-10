@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>本字 honji — 日本語正書法校正器</title>
+  <title>本字 honji — 日本語正書法校正</title>
   <meta
     name="description"
-    content="現代日本語の交ぜ書きや同音漢字による書き換えを検出し、本来の漢字表記へ戻すブラウザ完結型校正器 honji の試用版。"
+    content="交ぜ書きや同音漢字による書きかえを検知し、本来の漢字表記へ戻すブラウザ完結型の日本語 Linter。"
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,107 +17,129 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="page-frame">
-    <header class="masthead">
-      <div class="masthead-title-block">
-        <div class="brand-line">
-          <span class="brand-seal" aria-hidden="true">本字</span>
-          <h1 class="brand-name">honji</h1>
-          <span class="brand-tag">日本語正書法校正器</span>
-        </div>
-        <p class="brand-subtitle">
-          現代の文章に潜む交ぜ書きや同音漢字による書き換えを見分け、本来の漢字表記へ静かに導く。
-        </p>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="seal" aria-hidden="true">本字</span>
+        <h1 class="brand-title">honji</h1>
+        <span id="wasm-loading" class="loading-mark" role="status" aria-live="polite">
+          読込中…
+        </span>
       </div>
 
-      <div class="masthead-meta">
-        <div id="wasm-status" class="status-pill status-loading" role="status" aria-live="polite">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="wasm-status-text">辞書と解析器を読み込み中…</span>
+      <nav class="topbar-controls" aria-label="校正設定と表示操作">
+        <div class="text-switch" role="group" aria-label="厳格度">
+          <button type="button" class="text-tab" data-profile="conservative" aria-pressed="false">保守</button>
+          <button type="button" class="text-tab is-active" data-profile="standard" aria-pressed="true">標準</button>
+          <button type="button" class="text-tab" data-profile="purist" aria-pressed="false">厳格</button>
         </div>
-        <div class="privacy-note">外部送信なし · 手元のブラウザ内で完結</div>
-      </div>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <div class="text-switch" role="group" aria-label="組版方向">
+          <button id="dir-horizontal" type="button" class="text-tab is-active" data-dir="horizontal" aria-pressed="true">横</button>
+          <button id="dir-vertical" type="button" class="text-tab" data-dir="vertical" aria-pressed="false">縦</button>
+        </div>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <div class="menu-anchor">
+          <button
+            id="presets-btn"
+            type="button"
+            class="text-btn"
+            aria-expanded="false"
+            aria-controls="presets-menu"
+          >
+            例文
+          </button>
+          <div id="presets-menu" class="popover menu-popover" hidden role="menu" aria-label="例文一覧"></div>
+        </div>
+
+        <div class="menu-anchor">
+          <button
+            id="settings-btn"
+            type="button"
+            class="text-btn"
+            aria-expanded="false"
+            aria-controls="settings-popover"
+          >
+            設定
+          </button>
+          <div id="settings-popover" class="popover settings-popover" hidden role="dialog" aria-label="詳細設定">
+            <div class="pop-row">
+              <label class="pop-label" for="glyph-select">字体</label>
+              <select id="glyph-select" class="pop-select">
+                <option value="standard" selected>標準字体（JIS X 0213）</option>
+                <option value="x0208">JIS X 0208 互換</option>
+              </select>
+            </div>
+            <div class="pop-row">
+              <label class="pop-label" for="format-select">形式</label>
+              <select id="format-select" class="pop-select">
+                <option value="markdown" selected>Markdown（GFM）</option>
+                <option value="plain">プレーンテキスト</option>
+              </select>
+            </div>
+            <label class="pop-check" for="unsafe-fixes-toggle">
+              <input id="unsafe-fixes-toggle" type="checkbox" />
+              <span>要注意候補も一括適用</span>
+            </label>
+          </div>
+        </div>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button id="about-btn" type="button" class="text-btn">本字とは</button>
+        <a
+          class="text-btn"
+          href="https://github.com/K-Oxon/honji"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </nav>
     </header>
 
-    <section id="error-banner" class="error-banner" hidden role="alert">
-      <h2 id="error-banner-title" class="error-banner-title"></h2>
-      <p id="error-banner-detail" class="error-banner-detail"></p>
-      <pre id="error-banner-hint" class="error-banner-code" hidden></pre>
+    <section id="error-banner" class="error-strip" hidden role="alert">
+      <strong id="error-banner-title" class="error-title"></strong>
+      <span id="error-banner-detail" class="error-detail"></span>
+      <pre id="error-banner-hint" class="error-code" hidden></pre>
     </section>
 
-    <section class="toolbar" aria-label="校正設定と例文">
-      <div class="control-group">
-        <label class="control-label" for="profile-select">厳格度</label>
-        <select id="profile-select" class="control-select">
-          <option value="conservative">保守（第一層）</option>
-          <option value="standard" selected>標準（第一・二層）</option>
-          <option value="purist">厳格（第一〜三層）</option>
-        </select>
-      </div>
-
-      <div class="control-group">
-        <label class="control-label" for="glyph-select">字体</label>
-        <select id="glyph-select" class="control-select">
-          <option value="standard" selected>標準字体（JIS X 0213）</option>
-          <option value="x0208">JIS X 0208 互換</option>
-        </select>
-      </div>
-
-      <div class="control-group">
-        <label class="control-label" for="format-select">形式</label>
-        <select id="format-select" class="control-select">
-          <option value="markdown" selected>Markdown（GFM）</option>
-          <option value="plain">プレーンテキスト（Plain）</option>
-        </select>
-      </div>
-
-      <label class="checkbox-control" for="unsafe-fixes-toggle">
-        <input id="unsafe-fixes-toggle" type="checkbox" />
-        <span>注意を要する候補も一括適用</span>
-      </label>
-
-      <div class="preset-strip" role="group" aria-label="例文の読み込み">
-        <span class="control-label">例文</span>
-        <div id="preset-buttons" class="preset-buttons"></div>
-      </div>
-    </section>
-
-    <main class="workspace">
-      <section class="sheet sheet-input" aria-labelledby="input-heading">
-        <header class="sheet-header">
-          <div class="sheet-heading-group">
-            <h2 id="input-heading" class="sheet-title">原稿</h2>
-            <span id="input-metrics" class="sheet-meta">0 行 · 0 字</span>
+    <main id="spread" class="spread" data-direction="horizontal">
+      <section class="folio folio-input" aria-labelledby="input-heading">
+        <header class="folio-head">
+          <div class="folio-head-left">
+            <h2 id="input-heading" class="folio-title">原稿</h2>
+            <span id="input-metrics" class="folio-meta">0字</span>
           </div>
-          <div class="sheet-actions">
-            <button id="clear-btn" type="button" class="btn btn-subtle">消去</button>
+          <div class="folio-head-right">
+            <button id="clear-btn" type="button" class="text-btn">消す</button>
           </div>
         </header>
-        <div class="sheet-body sheet-body-editor">
-          <textarea
-            id="source-input"
-            class="source-textarea"
-            spellcheck="false"
-            placeholder="ここに日本語の文章や Markdown を貼り付けてください。"
-            aria-label="校正対象の原稿"
-          ></textarea>
-        </div>
+
+        <textarea
+          id="source-input"
+          class="manuscript-input"
+          spellcheck="false"
+          placeholder="ここに日本語の文章または Markdown を貼り付けてください。"
+          aria-label="校正対象の原稿"
+        ></textarea>
       </section>
 
-      <section class="sheet sheet-output" aria-labelledby="output-heading">
-        <header class="sheet-header">
-          <div class="sheet-heading-group">
-            <h2 id="output-heading" class="sheet-title">校正紙面</h2>
-            <span id="diagnostic-summary" class="sheet-meta">待機中</span>
-          </div>
-          <div class="sheet-actions">
-            <div class="segmented" role="tablist" aria-label="紙面表示の切り替え">
+      <div class="gutter" aria-hidden="true"></div>
+
+      <section class="folio folio-output" aria-labelledby="output-heading">
+        <header class="folio-head">
+          <div class="folio-head-left">
+            <h2 id="output-heading" class="sr-only">校正紙面</h2>
+            <div class="text-switch" role="tablist" aria-label="紙面切り替え">
               <button
                 id="tab-proof"
                 type="button"
                 role="tab"
                 aria-selected="true"
-                class="seg-btn is-active"
+                class="text-tab is-active"
                 data-view="proof"
               >
                 朱入れ
@@ -127,123 +149,70 @@
                 type="button"
                 role="tab"
                 aria-selected="false"
-                class="seg-btn"
+                class="text-tab"
                 data-view="fixed"
               >
-                書き戻し後
+                浄書
               </button>
             </div>
+            <span id="diagnostic-summary" class="folio-meta">待機中</span>
+          </div>
 
-            <div class="segmented" role="group" aria-label="組版方向の切り替え">
-              <button
-                id="dir-horizontal"
-                type="button"
-                class="seg-btn is-active"
-                data-dir="horizontal"
-                aria-pressed="true"
-              >
-                横組み
-              </button>
-              <button
-                id="dir-vertical"
-                type="button"
-                class="seg-btn"
-                data-dir="vertical"
-                aria-pressed="false"
-              >
-                縦組み
-              </button>
-            </div>
-
-            <button id="copy-fixed-btn" type="button" class="btn btn-primary">
-              結果をコピー
-            </button>
-            <button id="apply-to-input-btn" type="button" class="btn btn-subtle">
-              原稿へ反映
-            </button>
+          <div class="folio-head-right">
+            <button id="apply-to-input-btn" type="button" class="text-btn">原稿へ反映</button>
+            <button id="copy-fixed-btn" type="button" class="text-btn text-btn-shu">複写</button>
           </div>
         </header>
 
-        <div id="preview-container" class="sheet-body preview-surface" data-direction="horizontal">
+        <div id="preview-container" class="folio-surface" data-direction="horizontal">
           <div id="proof-view" class="proof-canvas" tabindex="0"></div>
           <pre id="fixed-view" class="fixed-canvas" hidden tabindex="0"></pre>
         </div>
-
-        <footer id="fixed-footer" class="sheet-footer" hidden>
-          <span id="fixed-footer-text"></span>
-        </footer>
       </section>
     </main>
 
-    <section class="marginalia" aria-labelledby="marginalia-heading">
-      <header class="marginalia-header">
-        <div>
-          <h2 id="marginalia-heading" class="marginalia-title">指摘一覧と解説メモ</h2>
-          <p class="marginalia-subtitle">
-            字義や表記の経緯を記した解説メモを表示します。候補を押すと原稿の該当箇所を書き戻せます。
-          </p>
-        </div>
-        <span id="marginalia-count" class="marginalia-count">0 件</span>
-      </header>
-      <div id="diagnostics-list" class="diagnostics-grid"></div>
-    </section>
-
-    <section class="explainer" aria-labelledby="explainer-heading">
-      <div class="explainer-intro">
-        <h2 id="explainer-heading" class="explainer-title">本字（honji）について</h2>
-        <p class="explainer-lead">
-          <code>honji</code> は、戦後の表記政策や常用漢字の制限によって生じた「交ぜ書き」「同音漢字による書き換え」「別字統合」を精密に検出し、文脈と Markdown 構文を損なわずに本来の漢字表記へ戻すための日本語表記校正器です。
-        </p>
-      </div>
-
-      <div class="tier-grid">
-        <article class="tier-card">
-          <h3 class="tier-card-title">
-            <span class="badge badge-tier1">第一層</span>
-            保守（交ぜ書き・定型誤用）
-          </h3>
-          <p>
-            漢字と仮名を混ぜて書く交ぜ書き表記や、表外漢字を避けた仮名書きのうち、書き戻しの語義が一意に定まる語句を対象とします（例：改竄・毀損・隠蔽・歪曲などの本来の表記）。
-          </p>
-        </article>
-
-        <article class="tier-card">
-          <h3 class="tier-card-title">
-            <span class="badge badge-tier2">第二層</span>
-            標準（同音漢字の書き換え）
-          </h3>
-          <p>
-            一九五六年（昭和三十一年）の「同音漢字の書き換え」指針に基づき別字へ置き換えられた熟語を対象とします（例：編輯・車輛・蒐集・稀釈・臆測などの本字）。
-          </p>
-        </article>
-
-        <article class="tier-card">
-          <h3 class="tier-card-title">
-            <span class="badge badge-tier3">第三層</span>
-            厳格（当用漢字・別字統合）
-          </h3>
-          <p>
-            当用漢字制定時に同音の別字へ統合された語群のうち、文脈や語義の区別を重んじて本来の字種を保ちたい場合に向けた厳格な層です（例：辨別・辯護・決潰・智慧などの区別）。
-          </p>
-        </article>
-      </div>
-
-      <footer class="site-footer">
-        <div class="glyph-specimen">
-          <span class="specimen-label">字形確認見本</span>
-          <span class="specimen-chars" lang="ja">
-            標準：瀆・繫・剝・塡・頰・𠮟 ／ JIS X 0208 互換：涜・繋・剥・填・頬・叱
-          </span>
-        </div>
-        <nav class="ecosystem-links" aria-label="連携環境と公開先">
-          <span>連携環境：CLI・LSP サーバー・Obsidian プラグイン・textlint 規則・日本語 IME 辞書書き出し</span>
-          <a href="https://github.com/K-Oxon/honji" target="_blank" rel="noopener noreferrer">
-            GitHub リポジトリ
-          </a>
-        </nav>
-      </footer>
-    </section>
+    <footer class="colophon">
+      <span>外部送信なし · ブラウザ内で完結</span>
+      <span id="version-meta" class="colophon-meta"></span>
+    </footer>
   </div>
+
+  <div
+    id="diag-popover"
+    class="popover diag-popover"
+    hidden
+    role="dialog"
+    aria-label="校正箇所の解説"
+  >
+    <div class="diag-pop-head">
+      <span id="diag-pop-badge" class="diag-pop-meta"></span>
+      <button id="diag-pop-close" type="button" class="diag-pop-close" aria-label="閉じる">×</button>
+    </div>
+    <div id="diag-pop-candidates" class="diag-pop-candidates"></div>
+    <p id="diag-pop-note" class="diag-pop-note"></p>
+    <div id="diag-pop-rule" class="diag-pop-rule mono"></div>
+  </div>
+
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-title">
+    <div class="about-head">
+      <h2 id="about-title" class="about-title">本字（honji）について</h2>
+      <button id="about-close-btn" type="button" class="diag-pop-close" aria-label="閉じる">×</button>
+    </div>
+    <p class="about-lead">
+      戦後の表記制限や報道基準で失われた漢字表記を検知し、本来の漢字へ戻す決定論的な日本語 Linter です。入力文は外部へ送信されず、手元の WebAssembly 上で完結します。
+    </p>
+    <dl class="about-tiers">
+      <dt>保守（第一層）</dt>
+      <dd>交ぜ書きなど、語義が一意に定まる表記を対象とします（例：改竄・毀損・隠蔽）。</dd>
+      <dt>標準（第一・二層）</dt>
+      <dd>一九五六年「同音の漢字による書きかえ」で別字に置きかえられた語を含みます（例：編輯・車輛・稀釈）。</dd>
+      <dt>厳格（第一〜三層）</dt>
+      <dd>当用漢字制定時の別字統合を字種ごとに区別します（例：辨別・辯護・決潰・智慧）。</dd>
+    </dl>
+    <p class="about-note">
+      朱入れ紙面の傍線部を押すと、付箋に候補と解説が現れます。傍線は第一層が実線、第二層が破線、第三層が点線です。
+    </p>
+  </dialog>
 
   <script type="module" src="./app.js"></script>
 </body>
