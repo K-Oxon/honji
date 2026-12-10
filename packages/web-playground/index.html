@@ -28,10 +28,10 @@
       </div>
 
       <nav class="topbar-controls" aria-label="校正設定と表示操作">
-        <div class="text-switch" role="group" aria-label="厳格度">
-          <button type="button" class="text-tab" data-profile="conservative" aria-pressed="false">保守</button>
-          <button type="button" class="text-tab is-active" data-profile="standard" aria-pressed="true">標準</button>
-          <button type="button" class="text-tab" data-profile="purist" aria-pressed="false">厳格</button>
+        <div class="text-switch" role="group" aria-label="対象範囲">
+          <button type="button" class="text-tab" data-profile="conservative" aria-pressed="false">交ぜ書き</button>
+          <button type="button" class="text-tab is-active" data-profile="standard" aria-pressed="true">書きかえ</button>
+          <button type="button" class="text-tab" data-profile="purist" aria-pressed="false">すべて</button>
         </div>
 
         <span class="divider" aria-hidden="true"></span>
@@ -214,15 +214,15 @@
       戦後の表記制限や報道基準で失われた漢字表記を検知し、本来の漢字へ戻す決定論的な日本語 Linter です。処理はブラウザ内で完結します。
     </p>
     <dl class="about-tiers">
-      <dt>保守（第一層）</dt>
-      <dd>交ぜ書きなど、語義が一意に定まる表記を対象とします（例：改竄・毀損・隠蔽）。</dd>
-      <dt>標準（第一・二層）</dt>
-      <dd>一九五六年「同音の漢字による書きかえ」で別字に置きかえられた語を含みます（例：編輯・車輛・稀釈）。</dd>
-      <dt>厳格（第一〜三層）</dt>
-      <dd>当用漢字制定時の別字統合を字種ごとに区別します（例：辨別・辯護・決潰・智慧）。</dd>
+      <dt>交ぜ書き</dt>
+      <dd>漢字と仮名の交ぜ書きなど、語義が一意に定まる表記を対象とします（例：改竄・毀損・隠蔽）。</dd>
+      <dt>書きかえ</dt>
+      <dd>「交ぜ書き」に加え、一九五六年「同音の漢字による書きかえ」で別字に置きかえられた語を含みます（例：編輯・車輛・稀釈）。</dd>
+      <dt>すべて</dt>
+      <dd>上記に加え、当用漢字制定時の別字統合を字種ごとに区別します（例：辨別・辯護・決潰・智慧）。</dd>
     </dl>
     <p class="about-note">
-      傍線部を押すと、付箋に候補と解説が現れます。傍線は第一層が実線、第二層が破線、第三層が点線です。
+      傍線部を押すと、付箋に候補と解説が現れます。傍線は交ぜ書きが実線、同音書きかえが破線、別字統合が点線です。
     </p>
   </dialog>
 
