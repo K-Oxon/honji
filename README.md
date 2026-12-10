@@ -52,7 +52,7 @@ LLM や外部形態素解析器に依存せず単一辞書（Single Source of Tr
 
 [GitHub Releases](https://github.com/K-Oxon/honji/releases) に主要環境向けのビルド済み単一バイナリを配布しています。辞書データはバイナリに内蔵されているため、追加のランタイムや外部辞書ファイルの導入は不要です（CLI・LSP・IME 書き出しすべてを単一バイナリで実行できます）。
 
-対応ターゲット：`aarch64-apple-darwin`（macOS Apple Silicon）、`x86_64-apple-darwin`（macOS Intel）、`x86_64-unknown-linux-gnu`（Linux x86_64）、`x86_64-pc-windows-msvc`（Windows x86_64）。
+対応ターゲット：`aarch64-apple-darwin`（macOS Apple Silicon）、`x86_64-unknown-linux-gnu`（Linux x86_64）、`x86_64-pc-windows-msvc`（Windows x86_64）。
 
 ```bash
 # macOS (Apple Silicon) v0.1.0 の取得例
